@@ -1,0 +1,3 @@
+overhead time: 0 nanoseconds
+libcall time: 6 nanoseconds
+syscall time: 622 nanoseconds

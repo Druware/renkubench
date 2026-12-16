@@ -69,11 +69,11 @@ set -x
 #    only) are removed first, so jam cannot just report them up to date. -j1: with -j8 the first
 #    arm64 attempt raced (links ran before the objects existed).
 rm -rf $T/servers/app/benchmark $T/system/kernel/syscall_time $T/system/kernel/syscall_time.o
-rm -f $T/system/benchmarks/{syscallbench,ctxbench,execbench}{Test,.o}
-jam -q -j1 syscallbenchTest ctxbenchTest execbenchTest syscall_time Benchmark || true
+rm -f $T/system/benchmarks/{syscallbench,ctxbench}{Test,.o}
+jam -q -j1 syscallbenchTest ctxbenchTest syscall_time Benchmark || true
 set +x
 for f in system/benchmarks/syscallbenchTest system/benchmarks/ctxbenchTest \
-		system/benchmarks/execbenchTest system/kernel/syscall_time servers/app/benchmark/Benchmark; do
+		system/kernel/syscall_time servers/app/benchmark/Benchmark; do
 	record "$(basename "$f")" cp "$T/$f" "$OUT/"
 done
 
@@ -90,6 +90,13 @@ build_memspeed() {
 	$CC $COMMON -Wmissing-prototypes -include $SRC/walltimes.h $SYSINC -c ../src/tests/system/benchmarks/memspeed.c -o $OUT/memspeed.o \
 		&& $CC $LINK_PRE $OUT/memspeed.o $LIBS_C -o $OUT/memspeed_wall
 }
+# 2c. execbench.c: the in-tree file overflows a 12-byte buffer with the 16-digit start time, which
+#     corrupts the result on x86_64 (gcc). The kit builds the fixed copy in kits/src (buffers sized,
+#     snprintf; same loop and output). Same flags as forkbench. Kit name: execbenchTest.
+build_execbench() {
+	$CC $COMMON -Wmissing-prototypes $SYSINC -c $SRC/execbench.c -o $OUT/execbench.o \
+		&& $CC $LINK_PRE $OUT/execbench.o $LIBS_C -o $OUT/execbenchTest
+}
 # 3. libroot_bench.c (kits/src, out of tree).
 build_libroot_bench() {
 	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/libroot_bench.c -o $OUT/libroot_bench.o \
@@ -100,6 +107,11 @@ build_alpha() {
 	$CC -c $SRC/alpha_composite/$1.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -iquote $SRC/alpha_composite -o $OUT/$1.o \
 		&& $CC $LINK_PRE $OUT/$1.o $LIBS_BE -o $OUT/$1
 }
+# 4b. rb_sentinel.c (kits/src): the throttle sentinel helper (SPEC §6.3), plain C like libroot_bench.
+build_sentinel() {
+	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_sentinel.c -o $OUT/rb_sentinel.o \
+		&& $CC $LINK_PRE $OUT/rb_sentinel.o $LIBS_C -o $OUT/rb_sentinel
+}
 # 5. ipcbench.cpp (kits/src, out of tree).
 build_ipcbench() {
 	$CC -c $SRC/ipcbench.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -o $OUT/ipcbench.o \
@@ -107,11 +119,13 @@ build_ipcbench() {
 }
 set -x
 record forkbenchTest build_forkbench
+record execbenchTest build_execbench
 record memspeed_wall build_memspeed
 record libroot_bench build_libroot_bench
 record AlphaCompositeBenchmark build_alpha AlphaCompositeBenchmark
 record AlphaCompositeExactTest build_alpha AlphaCompositeExactTest
 record ipcbench build_ipcbench
+record rb_sentinel build_sentinel
 set +x
 rm -f $OUT/*.o
 
@@ -137,6 +151,13 @@ ITEMS=$(awk -F'\t' '$2 == "built" { print $1 }' "$W/STATUS.tsv" | LC_ALL=C sort)
 for item in $ITEMS; do cp "$OUT/$item" "$KIT/$item"; done
 (cd "$KIT" && sha256sum $ITEMS) > "$KIT/kit.sha256"
 "$W/build/kit-ids.sh" "$KIT/kit.sha256" "$W/app/kits/suite-items.txt" > "$KIT/kit-ids.txt"
+# The suite manifests' kit_items (used at run time) must match suite-items.txt (used here).
+for manifest in "$W"/app/kits/suites/*; do
+	suite=$(basename "$manifest")
+	inManifest=$(awk '$1 == "kit_items" { $1 = ""; print }' "$manifest" | tr -s ' \t' '\n' | grep . | sort)
+	inList=$(awk -v s="$suite" '$1 == s { $1 = ""; print }' "$W/app/kits/suite-items.txt" | tr -s ' \t' '\n' | grep . | sort)
+	[ "$inManifest" = "$inList" ] || { echo "kit_items of suites/$suite differ from suite-items.txt"; exit 1; }
+done
 LC_ALL=C sort "$W/STATUS.tsv" > "$KIT/STATUS.tsv"
 {
 	echo "arch: $ARCH"
@@ -157,7 +178,9 @@ P=$W/pkg
 mkdir -p "$P/apps/RenkuBench" "$P/bin"
 cp "$W/app-out/RenkuBench" "$P/apps/RenkuBench/RenkuBench"
 cp -r "$KIT" "$P/apps/RenkuBench/kit"
+cp -r "$W/app/kits/suites" "$P/apps/RenkuBench/suites"
 cp "$W/build.log" "$P/apps/RenkuBench/kit/build.log"
+cp "$W/app/LICENSE" "$W/app/NOTICE" "$P/apps/RenkuBench/"
 ln -s ../apps/RenkuBench/RenkuBench "$P/bin/renkubench"
 # Licenses in PackageInfo.in: "MIT" (renkubench, the Haiku-authored test sources) and "Public
 # Domain" (SQLite amalgamation) are system licenses, so package create needs no bundled texts.

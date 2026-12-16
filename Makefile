@@ -19,9 +19,12 @@ RB_FLAGS := -std=c++17 -I$(SRCDIR)/engine -DRB_VERSION=\"$(VERSION)\"
 
 # Engine sources without Haiku API calls; also built for host-test.
 PORTABLE_SRC := $(addprefix $(SRCDIR)/engine/,Sha256.cpp KeyValue.cpp \
-	Environment.cpp DeviceList.cpp Settings.cpp Process.cpp)
-# Engine sources that need libroot (driver_settings, OS.h, FindDirectory.h).
-HAIKU_SRC := $(addprefix $(SRCDIR)/engine/,DriverSettings.cpp Detect.cpp)
+	Environment.cpp DeviceList.cpp Settings.cpp Process.cpp FileUtil.cpp \
+	Manifest.cpp Parsers.cpp Plan.cpp Results.cpp KitInfo.cpp Lock.cpp \
+	Platform.cpp Runner.cpp Run.cpp)
+# Engine sources that need libroot (driver_settings, OS.h, FindDirectory.h, team info).
+HAIKU_SRC := $(addprefix $(SRCDIR)/engine/,DriverSettings.cpp Detect.cpp PlatformHaiku.cpp)
+TEST_SRC := $(SRCDIR)/tests/test_engine.cpp $(SRCDIR)/tests/test_stage2.cpp
 
 ENGINE_OBJ := $(patsubst $(SRCDIR)/engine/%.cpp,$(OUT)/obj/%.o,$(PORTABLE_SRC) $(HAIKU_SRC))
 HEADERS := $(wildcard $(SRCDIR)/engine/*.h)
@@ -38,7 +41,7 @@ $(OUT)/obj/main.o: $(SRCDIR)/cli/main.cpp $(HEADERS) $(SRCDIR)/VERSION
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(RB_FLAGS) -c $< -o $@
 
-$(OUT)/obj/test_engine.o: $(SRCDIR)/tests/test_engine.cpp $(HEADERS)
+$(OUT)/obj/test_%.o: $(SRCDIR)/tests/test_%.cpp $(HEADERS) $(SRCDIR)/tests/TestCheck.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(RB_FLAGS) -c $< -o $@
 
@@ -49,16 +52,20 @@ $(OUT)/libengine.a: $(ENGINE_OBJ)
 $(OUT)/RenkuBench: $(OUT)/obj/main.o $(OUT)/libengine.a
 	$(CXX) $(LDFLAGS) $(OUT)/obj/main.o $(OUT)/libengine.a $(LIBS) -o $@
 
-$(OUT)/renkubench_tests: $(OUT)/obj/test_engine.o $(OUT)/libengine.a
-	$(CXX) $(LDFLAGS) $(OUT)/obj/test_engine.o $(OUT)/libengine.a $(LIBS) -o $@
+TEST_OBJ := $(OUT)/obj/test_engine.o $(OUT)/obj/test_stage2.o
+
+$(OUT)/renkubench_tests: $(TEST_OBJ) $(OUT)/libengine.a
+	$(CXX) $(LDFLAGS) $(TEST_OBJ) $(OUT)/libengine.a $(LIBS) -o $@
 
 # Host-side check: the portable engine parts and their tests, built with the
 # host compiler (not the cross compiler) and run immediately.
 HOST_OUT := out/host
 host-test:
 	@mkdir -p $(HOST_OUT)
-	c++ -O2 -Wall -Wextra $(RB_FLAGS) $(PORTABLE_SRC) $(SRCDIR)/tests/test_engine.cpp -o $(HOST_OUT)/renkubench_tests
-	$(HOST_OUT)/renkubench_tests
+	c++ -O2 -Wall -Wextra -pthread $(RB_FLAGS) $(PORTABLE_SRC) $(TEST_SRC) -o $(HOST_OUT)/renkubench_tests
+	$(HOST_OUT)/renkubench_tests $(SRCDIR)/tests/fixtures
+	cc -O2 -Wall -Wextra -std=gnu11 -pthread $(SRCDIR)/kits/src/rb_sentinel.c -o $(HOST_OUT)/rb_sentinel
+	$(HOST_OUT)/rb_sentinel --selftest
 
 clean:
 	rm -rf out

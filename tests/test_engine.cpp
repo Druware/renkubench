@@ -5,7 +5,8 @@
  * Portable tests (SHA-256, key=value formatting, environment policy,
  * listdev parsing, settings interpretation) run on any host. Tests that
  * need libroot (driver_settings parsing, a detection smoke test) are built
- * on Haiku only. Exit status 0 if all checks pass, 1 otherwise.
+ * on Haiku only. Stage 2 tests are in test_stage2.cpp.
+ * Usage: renkubench_tests [<fixture dir>]. Exit status 0 if all checks pass, 1 otherwise.
  */
 #include "DeviceList.h"
 #include "Environment.h"
@@ -23,12 +24,12 @@
 #include <string>
 #include <unistd.h>
 
-namespace {
+#include "TestCheck.h"
 
 int gChecks = 0;
 int gFailures = 0;
 
-/** @brief Records one check; prints the failing expression and location. */
+
 void
 Check(bool ok, const char* expression, const char* file, int line)
 {
@@ -39,7 +40,8 @@ Check(bool ok, const char* expression, const char* file, int line)
 	}
 }
 
-#define CHECK(expression) Check((expression), #expression, __FILE__, __LINE__)
+
+namespace {
 
 
 void
@@ -299,13 +301,16 @@ TestDetectSmoke()
 
 
 int
-main()
+main(int argc, char** argv)
 {
+	// Fixture directory: first argument, default tests/fixtures (run from the repo root).
+	std::string fixtures = argc > 1 ? argv[1] : "tests/fixtures";
 	TestSha256();
 	TestKeyValue();
 	TestEnvironment();
 	TestDeviceList();
 	TestSettingsModel();
+	RunStage2Tests(fixtures);
 #ifdef __HAIKU__
 	TestDriverSettings();
 	TestDetectSmoke();

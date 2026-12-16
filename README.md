@@ -2,7 +2,7 @@
 
 A native Haiku/RenkuOS benchmark application for A/B evaluation of OS patches. The design is in `SPEC.md`, which is authoritative.
 
-Status: stage 1. The engine library, the CLI commands `renkubench --version` and `renkubench detect`, the engine tests, and the arm64/x86_64 cross builds of the app, the kit and the hpkg exist. Nothing runs benchmarks yet.
+Status: stage 2. The engine runs suites as timed child processes (plan, runner, monitor, lock, contamination and crash checks, throttle sentinel, run directory with `results.jsonl`, `run.json`, `log.txt`), with the `kernel` suite as the first manifest. Comparison, verdicts, reports and the GUI are not implemented yet.
 
 ## Layout
 
@@ -14,7 +14,8 @@ Status: stage 1. The engine library, the CLI commands `renkubench --version` and
 | `tests/` | Engine tests (`renkubench_tests`), no test framework |
 | `kits/build/` | Per-arch cross build scripts for the kit, the app and the hpkg (SPEC §4.2) |
 | `kits/src/` | Out-of-tree benchmark sources bundled in the kit |
-| `kits/suite-items.txt` | Kit items per suite, for `suite_kit_id` (SPEC §4.1) |
+| `kits/suites/` | Suite manifests (driver_settings format, SPEC §5.1; format in `engine/Manifest.h`), installed next to the kit |
+| `kits/suite-items.txt` | Kit items per suite, for `suite_kit_id` at build time (SPEC §4.1); must match the manifests' `kit_items` |
 | `kits/package/` | Package info template and application resources |
 
 ## Build
@@ -39,10 +40,14 @@ Copy the hpkg to `~/config/packages` (remove it from there to uninstall), then:
 ```
 renkubench --version
 renkubench detect          # machine facts and settings as key=value lines
+renkubench run --suites kernel --tier quick --label <label> [--quiet]
+renkubench run --resume <runid> [--quiet]    # continue an interrupted run, same boot only
 ```
+
+`run` needs `machine_name` in the settings file. Results go to `<run_root>/runs/<runid>/` (default run root `/boot/home/RenkuBench`); the layout is described in `engine/Run.h`. Exit status of `run`: 0 done, 1 error, 2 usage, 3 busy (lock held or foreign load at start, nothing run), 4 refused (settings, kit, suite or resume conditions), 5 interrupted (`DONE` says `ABORTED`).
 
 Settings live in `~/config/settings/RenkuBench/settings` (driver_settings format, SPEC §3.2).
 
 ## License
 
-MIT, see `LICENSE`. The kit bundles third-party content under its own terms: Haiku test sources (MIT, per their headers), the SQLite amalgamation (public domain) and NetBSD-derived benchmark sources from the Haiku tree.
+MIT, see `LICENSE`. The kit bundles third-party content under its own terms: Haiku test sources (MIT, per their headers), the SQLite amalgamation (public domain) and NetBSD-derived benchmark sources from the Haiku tree. See `NOTICE`, which is also installed next to the kit.

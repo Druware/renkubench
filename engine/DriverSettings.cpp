@@ -49,7 +49,41 @@ FlattenHandle(void* handle, SettingsMap* map)
 	return true;
 }
 
+/** @brief Copies @p parameter and its children into @p node. */
+void
+ToNode(const driver_parameter& parameter, SettingsNode* node)
+{
+	node->name = parameter.name;
+	for (int i = 0; i < parameter.value_count; i++)
+		node->values.push_back(parameter.values[i]);
+	for (int i = 0; i < parameter.parameter_count; i++) {
+		node->children.emplace_back();
+		ToNode(parameter.parameters[i], &node->children.back());
+	}
+}
+
 }	// namespace
+
+
+bool
+ParseDriverSettingsTree(const std::string& text, SettingsNode* root)
+{
+	void* handle = parse_driver_settings_string(text.c_str());
+	if (handle == nullptr)
+		return false;
+	const driver_settings* settings = get_driver_settings(handle);
+	if (settings == nullptr) {
+		unload_driver_settings(handle);
+		return false;
+	}
+	*root = SettingsNode();
+	for (int i = 0; i < settings->parameter_count; i++) {
+		root->children.emplace_back();
+		ToNode(settings->parameters[i], &root->children.back());
+	}
+	unload_driver_settings(handle);
+	return true;
+}
 
 
 bool

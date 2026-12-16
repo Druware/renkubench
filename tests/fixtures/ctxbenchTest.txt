@@ -1,0 +1,3 @@
+min latency: 3.080000
+max latency: 7.560000
+mean latency: 3.191995

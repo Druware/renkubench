@@ -1,0 +1,59 @@
+# kernel suite (SPEC §5.4.1). Manifest format: engine/Manifest.h.
+# Bump version when commands, iterations or parsing change.
+name		kernel
+version		1
+kit_items	syscall_time syscallbenchTest ctxbenchTest forkbenchTest execbenchTest
+
+# Default class is verdict (SPEC §5.4.1 for the info metrics).
+metric_class {
+	overhead_ns		info
+	libcall_ns		info
+	max_latency_us	info
+}
+
+bench syscall_time {
+	parser		syscall_time
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/syscall_time" }
+	quick	{ reps 5; command "{kit}/syscall_time" }
+	full	{ reps 5; command "{kit}/syscall_time" }
+}
+
+bench syscallbench {
+	parser		syscallbench
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/syscallbenchTest" }
+	quick	{ reps 3; command "{kit}/syscallbenchTest" }
+	full	{ reps 5; command "{kit}/syscallbenchTest" }
+}
+
+bench ctxbench {
+	parser		ctxbench
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/ctxbenchTest" }
+	quick	{ reps 3; command "{kit}/ctxbenchTest" }
+	full	{ reps 3; command "{kit}/ctxbenchTest" }
+}
+
+bench fork_0 {
+	parser		fork
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/forkbenchTest 50 0" }
+	quick	{ reps 3; command "{kit}/forkbenchTest 200 0" }
+	full	{ reps 3; command "{kit}/forkbenchTest 500 0" }
+}
+
+bench fork_16M {
+	parser		fork
+	timeout_s	300
+	smoke	{ reps 1; command "{kit}/forkbenchTest 50 16777216" }
+	full	{ reps 3; command "{kit}/forkbenchTest 200 16777216" }
+}
+
+bench exec {
+	parser		exec
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/execbenchTest 50" }
+	quick	{ reps 3; command "{kit}/execbenchTest 200" }
+	full	{ reps 3; command "{kit}/execbenchTest 500" }
+}

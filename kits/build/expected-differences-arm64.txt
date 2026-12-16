@@ -1,0 +1,9 @@
+# Kit items expected to differ from the reference kit (the pre-renkubench arm64 kit.sha256) in the
+# acceptance check of build.sh (kit-compare.sh). Format: <item> <reason>. Every other item must be
+# byte-identical, and every item listed here must differ.
+#
+# Calibration note: execbenchTest is a kernel-suite item, so the arm64 kernel suite_kit_id changes
+# (c38a0c9f4892 -> 12481c217da3). Kernel-suite A/A calibration and history from the shell harness
+# (rpi4/bench/results) no longer apply to the kernel suite (SPEC §4.2, §8.6, V8); cpu, draw and
+# compile keep their suite_kit_ids.
+execbenchTest built from kits/src/execbench.c (buffer-overflow fix) instead of the unchanged in-tree source

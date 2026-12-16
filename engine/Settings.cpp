@@ -84,6 +84,27 @@ Settings::KeysFromFile() const
 }
 
 
+const SettingsNode*
+SettingsNode::Find(const std::string& childName) const
+{
+	for (const SettingsNode& child : children) {
+		if (child.name == childName)
+			return &child;
+	}
+	return nullptr;
+}
+
+
+std::string
+SettingsNode::Value(const std::string& childName, const std::string& fallback) const
+{
+	const SettingsNode* child = Find(childName);
+	if (child == nullptr || child->values.empty())
+		return fallback;
+	return child->values[0];
+}
+
+
 const char*
 FileStatusName(Settings::FileStatus status)
 {

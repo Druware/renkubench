@@ -1,0 +1,114 @@
+/**
+ * @file Runner.h
+ * @brief Executes plan steps as child processes, with the monitor thread (SPEC §2.3, §2.5, §6.4).
+ *
+ * During a timed step the engine only waits in waitpid() and the monitor
+ * thread wakes every tick (2 s) to list teams (screen_blanker guard) and
+ * enforce the step timeout. Foreign-team checks, idle checks, crash checks
+ * and ledger writes happen before or after the timed window.
+ */
+#ifndef RENKUBENCH_RUNNER_H
+#define RENKUBENCH_RUNNER_H
+
+#include "Plan.h"
+#include "Platform.h"
+#include "Results.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <regex.h>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace rb {
+
+/**
+ * @brief The default foreign-team regex (POSIX ERE), matched against each team's command line.
+ *
+ * The Pi harness's list (suite.sh FOREIGN) plus python3 (SPEC R6, Q13).
+ */
+const char* DefaultForeignRegex();
+
+/** @brief Runner settings; defaults follow SPEC §6.4 and suite.sh. */
+struct RunnerOptions {
+	std::string runDir;					///< raw/, ledger.tsv, crashes.txt, blanker.txt
+	std::string tmpDir;					///< working directory of children
+	std::string foreignRegex;			///< ERE; empty disables the guard
+	double idleMinPct = 95;
+	int idleTries = 6;
+	int64_t idleSampleUs = 2000000;
+	int64_t idleRetryUs = 10000000;
+	int foreignWaits = 3;
+	int64_t foreignWaitUs = 20000000;
+	int maxAttempts = 3;
+	int64_t monitorTickUs = 2000000;
+};
+
+/** @brief Runs steps; one instance per run. */
+class Runner {
+public:
+	Runner(Platform& platform, const RunnerOptions& options);
+	~Runner();
+
+	/**
+	 * @brief Compiles the foreign regex and starts the monitor thread.
+	 *
+	 * The run directory (with raw/) and the tmp directory must exist before
+	 * the first Run().
+	 */
+	bool Init(std::string* error);
+
+	/**
+	 * @brief Runs one step: all attempts, each appended to ledger.tsv.
+	 * @param blockFlags Flags of the suite block (e.g. CONTAMINATED after a
+	 *        failed idle check); rows of the step carry them, and a block
+	 *        flag disables retries (as suite.sh).
+	 * @return The final attempt's entry. If a stop was requested during the
+	 *         step, the entry has final = false and note "interrupted".
+	 */
+	LedgerEntry Run(const Step& step, const std::vector<std::string>& blockFlags);
+
+	/** @brief Command lines of foreign teams running now (own team and child excluded). */
+	std::vector<std::string> ForeignTeams();
+
+	/** @brief screen_blanker kills so far, one text line each. */
+	std::vector<std::string> BlankerKills();
+
+	/** @brief Async-signal-safe: stop after the current step and kill its child. */
+	static void RequestStop();
+	static bool StopRequested();
+	/** @brief Clears a stop request (tests; one process may run several runs). */
+	static void ClearStop();
+
+private:
+	LedgerEntry _RunChild(const Step& step, const std::vector<std::string>& blockFlags);
+	LedgerEntry _IdleCheck(const Step& step);
+	void _Ledger(const LedgerEntry& entry);
+	void _MonitorLoop();
+	int64_t _SyslogSize();
+	std::vector<std::string> _SyslogMatches(int64_t offset);
+
+	Platform& fPlatform;
+	RunnerOptions fOptions;
+	regex_t fForeign;
+	bool fHaveForeign = false;
+
+	std::thread fMonitor;
+	std::mutex fLock;
+	std::condition_variable fWake;
+	bool fQuit = false;
+	int64_t fDeadline = 0;			///< guarded by fLock
+	bool fTimedOut = false;			///< guarded by fLock
+	std::vector<std::string> fBlankerKills;	///< guarded by fLock
+
+	static std::atomic<int> sStop;
+	static std::atomic<int> sChild;
+};
+
+}	// namespace rb
+
+#endif	// RENKUBENCH_RUNNER_H

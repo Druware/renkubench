@@ -25,6 +25,24 @@ namespace rb {
  */
 typedef std::map<std::string, std::string> SettingsMap;
 
+/**
+ * @brief One driver_settings parameter with its values and sub-parameters.
+ *
+ * Unlike SettingsMap this keeps repeated parameters and their order, which
+ * suite manifests need (one `bench` block per benchmark).
+ */
+struct SettingsNode {
+	std::string name;
+	std::vector<std::string> values;
+	std::vector<SettingsNode> children;
+
+	/** @brief First child named @p childName, or nullptr. */
+	const SettingsNode* Find(const std::string& childName) const;
+	/** @brief First value of child @p childName, or @p fallback. */
+	std::string Value(const std::string& childName,
+		const std::string& fallback = std::string()) const;
+};
+
 /** @brief Settings with defaults applied. */
 class Settings {
 public:
@@ -71,6 +89,12 @@ const char* FileStatusName(Settings::FileStatus status);
  * @return false if libroot cannot parse it.
  */
 bool ParseDriverSettingsText(const std::string& text, SettingsMap* map);
+
+/**
+ * @brief Parses driver_settings text into a tree (root node without name).
+ * @return false if libroot cannot parse it.
+ */
+bool ParseDriverSettingsTree(const std::string& text, SettingsNode* root);
 
 /**
  * @brief Loads `~/config/settings/RenkuBench/settings`

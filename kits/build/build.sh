@@ -14,6 +14,10 @@
 #                           to use instead of the base tree's src/tests/servers/app/alpha_composite
 #   RB_REFERENCE_KIT_SHA256 host path of a previous kit.sha256: every kit item in both lists must
 #                           be byte-identical (acceptance test); differences are listed, exit 1
+#   RB_EXPECTED_DIFFERENCES file of kit items that are expected to differ from the reference, one
+#                           "<item> <reason>" per line (default kits/build/expected-differences-<arch>.txt
+#                           if it exists). Each listed item must differ; an identical one fails the
+#                           check as a stale entry. All other items must be byte-identical.
 #   RB_OUT                  output directory (default <repo>/out/<arch>)
 #   RB_CACHE                download cache for the sqlite amalgamation (default <repo>/out/cache)
 #   RB_PKG_REVISION         package revision (default 1)
@@ -58,7 +62,7 @@ fi
 # from adding ._ files and extended attribute headers.
 docker exec "$C" bash -c "rm -rf '$W/src' '$W/app' '$W/build' '$W/inputs' && mkdir -p '$W/src' '$W/app' '$W/build' '$W/inputs'"
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO/kits/src" -cf - . | docker exec -i "$C" tar -C "$W/src" -xf -
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO" -cf - Makefile VERSION engine cli tests kits/package kits/suite-items.txt \
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO" -cf - Makefile VERSION LICENSE NOTICE engine cli tests kits/package kits/suites kits/suite-items.txt \
 	| docker exec -i "$C" tar -C "$W/app" -xf -
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO/kits/build" -cf - kit-container.sh kit-ids.sh "toolchain-$ARCH.sh" \
 	| docker exec -i "$C" tar -C "$W/build" -xf -
@@ -105,24 +109,19 @@ if grep -q 'build-failed' "$OUTDIR/kit/STATUS.tsv"; then
 fi
 
 # Acceptance test (SPEC §4.2): every item of the reference kit that is a kit item must be
-# byte-identical. Build records (BUILD.md, build.log, build-identity.txt) are not kit items.
+# byte-identical, except the explicitly listed expected differences (kit-compare.sh).
 if [ -n "${RB_REFERENCE_KIT_SHA256:-}" ]; then
-	awk 'NR == FNR { new[$2] = $1; next }
-		$2 == "BUILD.md" || $2 == "build.log" || $2 == "build-identity.txt" { print "record    " $2; next }
-		!($2 in new) { print "MISSING   " $2; bad = 1; next }
-		new[$2] == $1 { print "identical " $2; next }
-		{ print "DIFFERENT " $2; bad = 1 }
-		END { exit bad }' "$OUTDIR/kit/kit.sha256" "$RB_REFERENCE_KIT_SHA256" > "$OUTDIR/kit-compare.txt" \
-		&& COMPARE=0 || COMPARE=1
-	awk 'NR == FNR { old[$2] = 1; next } !($2 in old) { print "new       " $2 }' \
-		"$RB_REFERENCE_KIT_SHA256" "$OUTDIR/kit/kit.sha256" >> "$OUTDIR/kit-compare.txt"
+	EXPECTED=${RB_EXPECTED_DIFFERENCES:-$REPO/kits/build/expected-differences-$ARCH.txt}
+	[ -f "$EXPECTED" ] || EXPECTED=/dev/null
+	"$REPO/kits/build/kit-compare.sh" "$EXPECTED" "$OUTDIR/kit/kit.sha256" "$RB_REFERENCE_KIT_SHA256" \
+		> "$OUTDIR/kit-compare.txt" && COMPARE=0 || COMPARE=1
 	echo "--- byte-identical check against $RB_REFERENCE_KIT_SHA256"
 	cat "$OUTDIR/kit-compare.txt"
 	if [ $COMPARE -ne 0 ]; then
 		echo "ACCEPTANCE FAILED: kit items differ from the reference"
 		FAILED=1
 	else
-		echo "ACCEPTANCE OK: every reference kit item is byte-identical"
+		echo "ACCEPTANCE OK: every reference kit item is byte-identical, except the listed expected differences"
 	fi
 fi
 exit $FAILED
