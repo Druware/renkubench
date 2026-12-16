@@ -1,0 +1,64 @@
+# renkubench: engine (static library), CLI and engine tests.
+#
+# Native on Haiku:   make            -> out/native/RenkuBench, out/native/renkubench_tests
+# Host-side check:   make host-test  (portable engine parts only, any POSIX host with a C++17 compiler)
+# Cross builds:      kits/build/<arch>.sh, which calls this Makefile from the configured
+#                    Haiku tree (make -f <repo>/Makefile SRCDIR=<repo>) with the cross
+#                    compiler and the jam-derived flags in CXX, CXXFLAGS, LDFLAGS and LIBS.
+
+SRCDIR   ?= .
+VERSION  := $(shell cat $(SRCDIR)/VERSION)
+CXX      ?= g++
+AR       ?= ar
+CXXFLAGS ?= -O2 -Wall
+LDFLAGS  ?=
+LIBS     ?=
+OUT      ?= out/native
+
+RB_FLAGS := -std=c++17 -I$(SRCDIR)/engine -DRB_VERSION=\"$(VERSION)\"
+
+# Engine sources without Haiku API calls; also built for host-test.
+PORTABLE_SRC := $(addprefix $(SRCDIR)/engine/,Sha256.cpp KeyValue.cpp \
+	Environment.cpp DeviceList.cpp Settings.cpp Process.cpp)
+# Engine sources that need libroot (driver_settings, OS.h, FindDirectory.h).
+HAIKU_SRC := $(addprefix $(SRCDIR)/engine/,DriverSettings.cpp Detect.cpp)
+
+ENGINE_OBJ := $(patsubst $(SRCDIR)/engine/%.cpp,$(OUT)/obj/%.o,$(PORTABLE_SRC) $(HAIKU_SRC))
+HEADERS := $(wildcard $(SRCDIR)/engine/*.h)
+
+.PHONY: all clean host-test
+
+all: $(OUT)/RenkuBench $(OUT)/renkubench_tests
+
+$(OUT)/obj/%.o: $(SRCDIR)/engine/%.cpp $(HEADERS) $(SRCDIR)/VERSION
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(RB_FLAGS) -c $< -o $@
+
+$(OUT)/obj/main.o: $(SRCDIR)/cli/main.cpp $(HEADERS) $(SRCDIR)/VERSION
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(RB_FLAGS) -c $< -o $@
+
+$(OUT)/obj/test_engine.o: $(SRCDIR)/tests/test_engine.cpp $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(RB_FLAGS) -c $< -o $@
+
+$(OUT)/libengine.a: $(ENGINE_OBJ)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(OUT)/RenkuBench: $(OUT)/obj/main.o $(OUT)/libengine.a
+	$(CXX) $(LDFLAGS) $(OUT)/obj/main.o $(OUT)/libengine.a $(LIBS) -o $@
+
+$(OUT)/renkubench_tests: $(OUT)/obj/test_engine.o $(OUT)/libengine.a
+	$(CXX) $(LDFLAGS) $(OUT)/obj/test_engine.o $(OUT)/libengine.a $(LIBS) -o $@
+
+# Host-side check: the portable engine parts and their tests, built with the
+# host compiler (not the cross compiler) and run immediately.
+HOST_OUT := out/host
+host-test:
+	@mkdir -p $(HOST_OUT)
+	c++ -O2 -Wall -Wextra $(RB_FLAGS) $(PORTABLE_SRC) $(SRCDIR)/tests/test_engine.cpp -o $(HOST_OUT)/renkubench_tests
+	$(HOST_OUT)/renkubench_tests
+
+clean:
+	rm -rf out

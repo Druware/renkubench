@@ -1,0 +1,173 @@
+#!/bin/bash
+# kit-container.sh <arch>: build the kit, the app and the hpkg inside the arch's cross-compiler
+# container. Called by build.sh (host side), which first copies into $RB_WORK:
+#   src/      out-of-tree benchmark sources (kits/src) and, if given, alpha_composite/
+#   app/      the renkubench sources (Makefile, VERSION, engine, cli, tests, kits)
+#   build/    this script and toolchain-<arch>.sh
+#   inputs/   sqlite3.c, sqlite3.h (sha256-checked by build.sh)
+# In-tree benchmarks are built with jam in the configured base tree ($RB_TREE/generated.<arch>);
+# out-of-tree sources are compiled with jam's flags (toolchain-<arch>.sh). Nothing in the tree's
+# sources is modified; jam only adds outputs under generated.<arch>/objects/.../tests.
+# Every command is echoed (set -x) into $RB_WORK/build.log, which is the build record.
+# Results in $RB_WORK: kit/, app-out/, renkubench-<version>-<revision>-<arch>.hpkg.
+set -euo pipefail
+ARCH=$1
+TREE=${RB_TREE:-/w/src}
+W=${RB_WORK:-/w/renkubench-build}
+REVISION=${RB_PKG_REVISION:-1}
+G=$TREE/generated.$ARCH
+SRC=$W/src
+OUT=$W/out
+KIT=$W/kit
+exec > "$W/build.log" 2>&1
+
+[ -d "$G" ] || { echo "no configured $ARCH tree at $G"; exit 1; }
+
+# only_dir <glob>: the single path matching <glob>, or fail.
+only_dir() {
+	local matches=( $1 )
+	if [ ${#matches[@]} -ne 1 ] || [ ! -e "${matches[0]}" ]; then
+		echo "expected exactly one match for $1, got: ${matches[*]}" >&2
+		return 1
+	fi
+	echo "${matches[0]}"
+}
+
+# The jam environment comes from the tree's own UserBuildConfig, so jam sees the configuration
+# the tree was built with and does not rebuild anything that is already up to date.
+ubc() { sed -n "s/^$1 *= *\"\(.*\)\" *;.*/\1/p" "$TREE/build/jam/UserBuildConfig"; }
+export HOME=/tmp HAIKU_REVISION=$(ubc HAIKU_REVISION) HAIKU_IMAGE_LABEL=$(ubc HAIKU_IMAGE_LABEL) RENKUOS_BUILD=$(ubc RENKUOS_BUILD)
+
+rm -rf "$OUT" "$KIT" "$W/app-out" "$W/pkg" "$W"/*.hpkg "$W/STATUS.tsv"
+mkdir -p "$OUT" "$KIT"
+cd "$G"
+. "$W/build/toolchain-$ARCH.sh"
+HOSTTOOLS=$(only_dir 'objects/linux/*/release/tools')
+if [ ! -d "$SRC/alpha_composite" ]; then
+	cp -r ../src/tests/servers/app/alpha_composite "$SRC/alpha_composite"
+	ALPHA_ORIGIN="base tree src/tests/servers/app/alpha_composite"
+else
+	ALPHA_ORIGIN="RB_ALPHA_SRC (copied in by build.sh)"
+fi
+
+# status <item> <status> <reason>: one line of STATUS.tsv (SPEC §4.3).
+status() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$W/STATUS.tsv"; }
+# record <item> <command...>: run a build step and record built/build-failed for <item>.
+record() {
+	local item=$1
+	shift
+	if "$@" && [ -f "$OUT/$item" ]; then
+		status "$item" built "-"
+	else
+		status "$item" build-failed "see build.log"
+		rm -f "$OUT/$item"
+	fi
+}
+
+set -x
+# 1. In-tree jam targets, rebuilt every time: their previous outputs and objects (test outputs
+#    only) are removed first, so jam cannot just report them up to date. -j1: with -j8 the first
+#    arm64 attempt raced (links ran before the objects existed).
+rm -rf $T/servers/app/benchmark $T/system/kernel/syscall_time $T/system/kernel/syscall_time.o
+rm -f $T/system/benchmarks/{syscallbench,ctxbench,execbench}{Test,.o}
+jam -q -j1 syscallbenchTest ctxbenchTest execbenchTest syscall_time Benchmark || true
+set +x
+for f in system/benchmarks/syscallbenchTest system/benchmarks/ctxbenchTest \
+		system/benchmarks/execbenchTest system/kernel/syscall_time servers/app/benchmark/Benchmark; do
+	record "$(basename "$f")" cp "$T/$f" "$OUT/"
+done
+
+# 2. forkbench.c (in tree) uses a K&R main(); clang 19 rejects implicit int, so build it here
+#    with -Wno-implicit-int instead of patching the tree.
+build_forkbench() {
+	$CC $COMMON -Wmissing-prototypes -Wno-implicit-int $SYSINC -c ../src/tests/system/benchmarks/forkbench.c -o $OUT/forkbench.o \
+		&& $CC $LINK_PRE $OUT/forkbench.o $LIBS_C -o $OUT/forkbenchTest
+}
+# 2b. memspeed.c (in tree) times itself with times()/tms_utime, which is broken on arm64 kernels
+#     that book user time as system time. walltimes.h, force-included, swaps times() for a
+#     CLOCK_MONOTONIC reader; the source is unchanged. Kit name: memspeed_wall.
+build_memspeed() {
+	$CC $COMMON -Wmissing-prototypes -include $SRC/walltimes.h $SYSINC -c ../src/tests/system/benchmarks/memspeed.c -o $OUT/memspeed.o \
+		&& $CC $LINK_PRE $OUT/memspeed.o $LIBS_C -o $OUT/memspeed_wall
+}
+# 3. libroot_bench.c (kits/src, out of tree).
+build_libroot_bench() {
+	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/libroot_bench.c -o $OUT/libroot_bench.o \
+		&& $CC $LINK_PRE $OUT/libroot_bench.o $LIBS_C -o $OUT/libroot_bench
+}
+# 4. AlphaCompositeBenchmark / AlphaCompositeExactTest against this tree's headers and libbe.
+build_alpha() {
+	$CC -c $SRC/alpha_composite/$1.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -iquote $SRC/alpha_composite -o $OUT/$1.o \
+		&& $CC $LINK_PRE $OUT/$1.o $LIBS_BE -o $OUT/$1
+}
+# 5. ipcbench.cpp (kits/src, out of tree).
+build_ipcbench() {
+	$CC -c $SRC/ipcbench.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -o $OUT/ipcbench.o \
+		&& $CC $LINK_PRE $OUT/ipcbench.o $LIBS_BE -o $OUT/ipcbench
+}
+set -x
+record forkbenchTest build_forkbench
+record memspeed_wall build_memspeed
+record libroot_bench build_libroot_bench
+record AlphaCompositeBenchmark build_alpha AlphaCompositeBenchmark
+record AlphaCompositeExactTest build_alpha AlphaCompositeExactTest
+record ipcbench build_ipcbench
+set +x
+rm -f $OUT/*.o
+
+# 6. Inputs (arch-independent).
+record compile_bench.sh cp ../src/tests/system/benchmarks/compile_bench.sh "$OUT/"
+record sqlite3.c cp "$W/inputs/sqlite3.c" "$OUT/"
+record sqlite3.h cp "$W/inputs/sqlite3.h" "$OUT/"
+
+# 7. The app (engine + CLI) and the engine test binary, same compiler and link as the kit's
+#    BeAPI programs, without libbe. driver_settings.h lives in headers/os/drivers.
+set -x
+make -f "$W/app/Makefile" SRCDIR="$W/app" OUT="$W/app-out" CXX="$CC" AR="$AR" \
+	CXXFLAGS="$COMMON $CXXFLAGS $CXXINC $SYSINC -I ../headers/os/drivers" \
+	LDFLAGS="$LINK_PRE" LIBS="$GCCSYS/lib/libstdc++.so $LIBS_C"
+# Application signature and flags as resources (read by the registrar through BAppFileInfo).
+LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/rc/rc -o "$W/app-out/RenkuBench.rsrc" "$W/app/kits/package/RenkuBench.rdef"
+LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/xres -o "$W/app-out/RenkuBench" "$W/app-out/RenkuBench.rsrc"
+set +x
+
+# 8. Kit directory: items, kit.sha256 (benchmark binaries and inputs only, SPEC §2.6), kit_id
+#    and suite_kit_id (SPEC §4.1), STATUS.tsv, build-identity.txt.
+ITEMS=$(awk -F'\t' '$2 == "built" { print $1 }' "$W/STATUS.tsv" | LC_ALL=C sort)
+for item in $ITEMS; do cp "$OUT/$item" "$KIT/$item"; done
+(cd "$KIT" && sha256sum $ITEMS) > "$KIT/kit.sha256"
+"$W/build/kit-ids.sh" "$KIT/kit.sha256" "$W/app/kits/suite-items.txt" > "$KIT/kit-ids.txt"
+LC_ALL=C sort "$W/STATUS.tsv" > "$KIT/STATUS.tsv"
+{
+	echo "arch: $ARCH"
+	echo "tree: $TREE"
+	grep -E "HAIKU_CC_$ARCH|HAIKU_LD_$ARCH|HAIKU_CC_IS_CLANG_$ARCH|HAIKU_KDEBUG" build/BuildConfig || true
+	$CC --version | head -1
+	echo "UserBuildConfig:"
+	cat ../build/jam/UserBuildConfig
+	echo "alpha_composite: $ALPHA_ORIGIN"
+	echo "sources (sha256):"
+	(cd "$SRC" && find . -type f | LC_ALL=C sort | xargs sha256sum)
+} > "$KIT/build-identity.txt"
+cat "$KIT/kit-ids.txt" "$KIT/STATUS.tsv"
+
+# 9. Package (SPEC §2.6): apps/RenkuBench/{RenkuBench,kit/}, bin/renkubench -> the app.
+VERSION=$(cat "$W/app/VERSION")
+P=$W/pkg
+mkdir -p "$P/apps/RenkuBench" "$P/bin"
+cp "$W/app-out/RenkuBench" "$P/apps/RenkuBench/RenkuBench"
+cp -r "$KIT" "$P/apps/RenkuBench/kit"
+cp "$W/build.log" "$P/apps/RenkuBench/kit/build.log"
+ln -s ../apps/RenkuBench/RenkuBench "$P/bin/renkubench"
+# package create requires the text of every license named in the package info. The license is
+# not decided yet; this placeholder states that until it is.
+mkdir -p "$P/data/licenses"
+echo "The license of renkubench has not been decided yet." > "$P/data/licenses/renkubench-undecided"
+sed -e "s/@VERSION@/$VERSION/g" -e "s/@REVISION@/$REVISION/g" -e "s/@ARCH@/$ARCH/g" \
+	"$W/app/kits/package/PackageInfo.in" > "$W/PackageInfo"
+HPKG=$W/renkubench-$VERSION-$REVISION-$ARCH.hpkg
+set -x
+LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/package/package create -q -i "$W/PackageInfo" -C "$P" "$HPKG"
+LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/package/package list "$HPKG"
+set +x
+echo "HPKG $HPKG"

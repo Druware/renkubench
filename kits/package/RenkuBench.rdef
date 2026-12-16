@@ -1,0 +1,7 @@
+/*
+ * RenkuBench.rdef: application resources (SPEC §2.2, Q19).
+ */
+
+resource app_signature "application/x-vnd.Druware-RenkuBench";
+
+resource app_flags B_SINGLE_LAUNCH;

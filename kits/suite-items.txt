@@ -1,0 +1,7 @@
+# Kit items per suite, for suite_kit_id (SPEC §4.1): exactly the benchmarks, gates and inputs
+# each suite runs. Helpers (rb_sentinel, ...) are recorded separately and are not listed.
+# Format: <suite> <item> [<item> ...]. Interim list until the suite manifests (SPEC §5.1) exist.
+kernel   syscall_time syscallbenchTest ctxbenchTest forkbenchTest execbenchTest
+cpu      libroot_bench memspeed_wall
+draw     AlphaCompositeBenchmark AlphaCompositeExactTest Benchmark ipcbench
+compile  compile_bench.sh sqlite3.c sqlite3.h

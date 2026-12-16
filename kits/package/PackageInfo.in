@@ -1,0 +1,21 @@
+name			renkubench
+version			@VERSION@-@REVISION@
+architecture	@ARCH@
+summary			"Benchmarks for A/B evaluation of OS patches"
+description		"renkubench runs benchmark suites on the machine under test and compares base and candidate builds of a patch. This package holds the application and the benchmark kit for this architecture."
+packager		"renkubench build scripts"
+vendor			"Druware"
+copyrights		{
+	"2026 Druware"
+}
+licenses		{
+	"renkubench-undecided"
+}
+provides		{
+	renkubench = @VERSION@-@REVISION@
+	app:RenkuBench = @VERSION@
+	cmd:renkubench = @VERSION@
+}
+requires		{
+	haiku
+}
