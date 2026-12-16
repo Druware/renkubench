@@ -74,7 +74,7 @@ What R7 removes compared with the earlier host-driver design: the host/Mac contr
 
 Recommendation: PR evidence comes from CLI runs (`--quiet`). The GUI is used to set up, to look at results and to compare, and may also run suites; its runs are labeled and are not compared with CLI runs for the draw and browser suites.
 
-Single instance: the GUI uses an application signature (`application/x-vnd.RenkuOS-RenkuBench`, to confirm, Q19) and both front ends take the run lock (§2.3) so two runs never overlap.
+Single instance: the GUI uses the application signature `application/x-vnd.Druware-RenkuBench` (Q19, resolved) and both front ends take the run lock (§2.3) so two runs never overlap.
 
 ### 2.3 Engine: runner and monitor
 
@@ -154,8 +154,8 @@ Residual cost, stated honestly: the engine still runs threads, owns memory and (
 
 ### 2.6 Installation, distribution and getting logs off the machine
 
-- One hpkg per architecture: the application plus the kit (benchmark binaries, helpers, inputs, `kit.sha256`). `kit_id` = first 12 hex digits of the sha256 of `kit.sha256` (the list of all bundled benchmark binaries and inputs); the app binary is not part of it, so a GUI or report fix does not change `kit_id` (§4.1).
-- Built by the per-arch build scripts and/or a recipe (Q20). Initial packages: arm64 and x86_64.
+- One hpkg per architecture, package name `renkubench` (Q19): the application plus the kit (benchmark binaries, helpers, inputs including the browser page kit with its license files, `kit.sha256`). `kit_id` = first 12 hex digits of the sha256 of `kit.sha256` (the list of all bundled benchmark binaries and inputs); the app binary is not part of it, so a GUI or report fix does not change `kit_id`. Comparability uses the per-suite `suite_kit_id` (§4.1).
+- Cross-built from this repository by the per-arch cross build scripts (`kits/build/<arch>.sh` plus the app build), which also create the hpkg (Q20, resolved). The arm64 build keeps the existing cross-clang toolchain and flags so the existing benchmark binaries come out byte-identical (`kit/BUILD.md`). A RenkuOSPorts recipe may later wrap the cross-built output for distribution, but must not rebuild the kit natively (a native gcc build would change every benchmark binary and break `suite_kit_id` continuity). Initial packages: arm64 and x86_64.
 - Transports are gone. Getting logs off the machine is the user's business: copy the run directory, use the GUI's "Export" (one archive of selected run directories), `scp` from an ssh session, or a shared volume. `compare` on another machine accepts copied run directories (§8.6).
 
 ## 3. Machine configuration and detection
@@ -199,7 +199,7 @@ run_root        /boot/home/RenkuBench           # default, Q21
 lock            /boot/home/bench.lock
 foreign         "perf780/gap|whatif|bench\\.sh"  # extra foreign process regex
 identity_extra  /boot/system/add-ons/kernel/busses/mmc/bcm2711_emmc2
-ntp_server      -                  # optional, for the clock check (§6.2)
+ntp_server      pool.ntp.org       # clock check (§6.2); default; "-" disables it
 limits {
     sentinel_drift_max  0.02
     idle_min_pct        95
@@ -287,7 +287,9 @@ Initial quirks, generalized from the Pi and the other harnesses:
 
 ### 4.1 What a kit is
 
-The kit is the set of benchmark binaries, helpers and inputs bundled in the renkubench package for one arch, with `kit.sha256`, `BUILD.md`, `build-identity.txt` and `STATUS.tsv`. This generalizes `rpi4/bench/kit/` (`kit/BUILD.md`, `kit/kit.sha256`). `kit_id` (§2.6) goes into every run and into the fingerprint. Because a package update can change the kit, `kit_id` is what decides comparability, not the package version.
+The kit is the set of benchmark binaries, helpers and inputs bundled in the renkubench package for one arch, with `kit.sha256`, `BUILD.md`, `build-identity.txt` and `STATUS.tsv`. This generalizes `rpi4/bench/kit/` (`kit/BUILD.md`, `kit/kit.sha256`). `kit_id` (§2.6) goes into every run. Because a package update can change the kit, kit hashes decide comparability, not the package version.
+
+`suite_kit_id`: for each suite, the first 12 hex digits of the sha256 over the `kit.sha256` lines of exactly the items that suite runs (its benchmarks, inputs and, for the browser suite, `wklrun`, `rb_httpd` and the page kit). The sentinel and other helpers are recorded separately and not included, because their results are never compared. This is what §8.6 compares. Reason: the whole-kit `kit_id` changes whenever any item is added (e.g. the new `rb_*` helpers or the page kit), while the per-suite hash stays the same as long as that suite's own binaries are byte-identical. That is how the existing cross-clang arm64 binaries keep their identity, and their calibration (V8), across the move into the package (Q20).
 
 | Item | Source | Notes |
 |---|---|---|
@@ -295,12 +297,12 @@ The kit is the set of benchmark binaries, helpers and inputs bundled in the renk
 | In-tree benchmarks | `src/tests/system/benchmarks/{syscallbench,ctxbench,forkbench,execbench,memspeed}.c`, `src/tests/system/kernel/syscall_time.cpp`, `src/tests/servers/app/benchmark/`, `src/tests/servers/app/alpha_composite/` | Built as in `rpi4/bench/kit-src/build-kit-container.sh` (jam targets, plus out-of-tree compiles with jam's flags for files clang rejects, e.g. K&R `forkbench.c`) |
 | Out-of-tree benchmarks | `libroot_bench.c`, `walltimes.h` (`rpi4/bench/kit-src/`), `ipcbench.cpp` (`build-vm/perf-review/ipcbench.cpp`) | Plain C/C++. `libroot_bench.c` has no arch code |
 | Browser runner | `wklrun` (new, C++, WebKitLegacy API) | §5.4.6. Built only where `haikuwebkit_devel` exists for the arch |
-| Inputs | `sqlite3.c`/`sqlite3.h` (pinned amalgamation, SHA3 check in `build-kit.sh:31-40`), the browser page kit (§5.4.6), `compile_bench.sh` | Arch-independent |
+| Inputs | `sqlite3.c`/`sqlite3.h` (pinned amalgamation, SHA3 check in `build-kit.sh:31-40`), the browser page kit with its `LICENSES/` and `NOTICE` (§5.4.6), `compile_bench.sh` | Arch-independent |
 | Correctness gates | `AlphaCompositeExactTest`, the libroot string tests (`Source-libroot-string-test`) | Run once per suite to validate timings |
 
 ### 4.2 How kits are built
 
-- One build script per arch, `kits/build/<arch>.sh`, called with the path of the **base** source tree. It runs in that arch's cross-compiler container or cross-tools directory. Today only arm64 exists (`kit-src/build-kit.sh` uses container `renkuos-rpi4-clang`, image `renkuos-cross-compiler:arm64-clang19`, `kit/BUILD.md`). x86_64 has a clang tree in `build-arm64/clang/x86_64/`. Initial kits: `kits/build/arm64.sh` and `kits/build/x86_64.sh`. The package build (Q20) takes the kit output and the app binary and produces the hpkg.
+- One build script per arch, `kits/build/<arch>.sh`, called with the path of the **base** source tree. It runs in that arch's cross-compiler container or cross-tools directory. Today only arm64 exists (`kit-src/build-kit.sh` uses container `renkuos-rpi4-clang`, image `renkuos-cross-compiler:arm64-clang19`, `kit/BUILD.md`). x86_64 has a clang tree in `build-arm64/clang/x86_64/`. Initial kits: `kits/build/arm64.sh` and `kits/build/x86_64.sh`. The same scripts build the app and create the hpkg (`package create`) from the kit output and the app binary (Q20, resolved: cross-built from this repository only). `kits/build/arm64.sh` starts from `kit-src/build-kit.sh` and `build-kit-container.sh` unchanged in toolchain and flags, and its first acceptance test is that every existing kit binary comes out byte-identical to `rpi4/bench/kit/kit.sha256`.
 - `kits/build/riscv64.sh` and `kits/build/ppc.sh` exist only as **stubs** that print "renkubench: kit build for <arch> is not yet supported (deferred, see SPEC §13)" and exit with status 2, without creating a kit directory. To become real they need: (1) a Haiku cross toolchain for the arch (Haiku's standard `configure --build-cross-tools <arch>` setup, or a container like the arm64 one) and a configured base tree to build jam targets in; (2) the kit items expected to build, since they are plain C/C++ without arch code: the helpers, `syscallbenchTest`, `ctxbenchTest`, `forkbenchTest`, `execbenchTest`, `syscall_time`, `memspeed_wall`, `libroot_bench`, and with a working app_server and libbe also `Benchmark`, `AlphaCompositeBenchmark`/`ExactTest` and `ipcbench`; `wklrun` only where `haikuwebkit_devel` exists for the arch (riscv64 recipe untested, no ppc build known), otherwise recorded as `unsupported` in `STATUS.tsv`; (3) the app itself (same code); (4) one `smoke` run on a real machine.
 - Every command is echoed into `build.log` (`set -x`, as `build-kit-container.sh:8,17`). Toolchain and BuildConfig values go into `build-identity.txt` (`build-kit.sh:42-44`).
 - Kit benchmark binaries link dynamically against the system's `libroot.so`/`libbe.so` (`kit/BUILD.md`, last paragraph). This is intended: a libroot or libbe patch shows up in the kit benchmarks. The engine itself also runs on the system libraries under test (in image mode); its work is outside the timed windows (§2.5).
@@ -358,7 +360,7 @@ Raw output always goes to `raw/<seq>-<bench>-<rep>[.<attempt>].txt` and is kept,
 
 ```json
 {"schema":2,"run":"20261216T160928Z-0007-pi4-example-strcmp-B1","campaign":"strcmp",
- "machine":"pi4-example","arch":"arm64","env":"bare-metal","kit":"3f9c0e1a2b4d","frontend":"cli",
+ "machine":"pi4-example","arch":"arm64","env":"bare-metal","kit":"3f9c0e1a2b4d","suite_kit":"a71c55e0d912","frontend":"cli",
  "suite":"cpu","suite_version":3,"tier":"quick","bench":"libroot","metric":"strcmp_4KiB_ns",
  "value":512.3,"unit":"ns","better":"lower","class":"verdict",
  "side":"B","block":1,"rep":1,"attempt":1,"flags":[],"t_mono_us":81234567}
@@ -368,7 +370,7 @@ Raw output always goes to `raw/<seq>-<bench>-<rep>[.<attempt>].txt` and is kept,
 |---|---|
 | `schema` | New. Version of this row format |
 | `campaign` | New. Groups runs of one A/B evaluation (§7) |
-| `machine`, `arch`, `env`, `kit`, `frontend` | New. In every row so rows cannot be mixed by accident (R2) |
+| `machine`, `arch`, `env`, `kit`, `suite_kit`, `frontend` | New. In every row so rows cannot be mixed by accident (R2). `kit` = whole-kit `kit_id`, `suite_kit` = `suite_kit_id` of the row's suite (§4.1) |
 | `suite`, `suite_version`, `tier` | `group` becomes `suite`; version and tier are new |
 | `class` | New: `verdict` or `info` (§8.3) |
 | `side`, `block` | New: A/B side and block (§7); in image mode one run = one block |
@@ -465,7 +467,7 @@ What the browser suite drives, and why:
 
 - **Engine: WebKitLegacy from the system `haikuwebkit` package** (`libWebKitLegacy` + `libJavaScriptCore` in `/boot/system/lib`). It is the only engine whose recipe claims every architecture (`all`, riscv64 marked untested; no ppc build is known), it is single-process (no WebProcess/NetworkProcess IPC, fewer moving parts on a new port), and it is what WebPositive ships with. WebKit2 is `?arm64`-only and unpublished today. The browser suite is available on both initial arches: x86_64 uses `haikuwebkit` 1.10.0 from HaikuPorts (`x86_64:108`), arm64 uses 1.10.0-6 from the RenkuPorts repository (§4.4). The kit build takes `haikuwebkit_devel` from the repository, pinned by version-revision and by the sha256 from `RenkuPorts/<arch>.sha256`, and records both in `build-identity.txt`.
 - **Driver: `wklrun`, a small kit-built C++ program** that opens one `BWebView` in a fixed-size window (1400 × 1100, the same size perf780 forced with `hey ... set Frame ... BRect(40,40,1440,1140)`, `bench-a.sh:39`), loads one URL, keeps no session or cookies between runs (private settings directory under the run's `tmp/`), and exits when the page signals completion or on timeout. Why not WebPositive: it is only in x86 images, restores sessions and settings that add variance, and has no clean exit hook. Why not HaikuLauncher: probably not packaged (above). WebPositive stays available as an "as-shipped" variant (`browser-webpositive`, x86_64 only) with lower trust.
-- **Pages: a frozen page kit** in the package: offline copies of Speedometer 3.1, JetStream 2.2 and `scroll.html` (`perf780/tools/scroll.html`), plus the result shim that perf780 injects (`srv.py` SHIM, chunks `RESULTJSON[n]` and `RESULTJSON-END` sent as `/__log?m=` image requests; JetStream posts `/report`). The page kit has a sha256 list (part of `kit_id`). No live fetches: srv.py's fallback to `browserbench.org` (`srv.py:76`) is not carried over, and a missing file fails the run. Redistribution terms of the benchmark pages must be checked before they go into a public package (Q26).
+- **Pages: a frozen page kit** in the package: offline copies of Speedometer 3.1, JetStream 2.2 and `scroll.html` (`perf780/tools/scroll.html`), plus the result shim that perf780 injects (`srv.py` SHIM, chunks `RESULTJSON[n]` and `RESULTJSON-END` sent as `/__log?m=` image requests; JetStream posts `/report`). The page kit has a sha256 list (part of `kit_id` and of the browser suite's `suite_kit_id`). No live fetches: srv.py's fallback to `browserbench.org` (`srv.py:76`) is not carried over, and a missing file fails the run. The page copies are bundled in the package for now (Q26, resolved); a separate download step is a later stub (§13). Licensing requirements: below.
 - **Server: `rb_httpd` on 127.0.0.1**, a child process (§2.3), native C, HTTP/1.1 keep-alive, single thread with `poll()`, backlog ≥ 64, writes `/__log` lines to `sm.log` and `POST /report` to `report.json` in the run directory. Serving pages from another machine is no longer offered (no host).
 - **Scoring in the engine** from `sm.log`/`report.json`, using the same formulas as `score.py` (Speedometer `Score.mean`, per-iteration totals, `score.py:9-11`) and `jsscore.py` (geometric mean of test scores).
 - **JIT state is part of the fingerprint**: x86_64 WebKitLegacy has JIT, arm64/riscv64 do not. JSC options passed as environment (perf780 used `JSC_useDFGJIT=0/1`, `matrix.sh`) are recorded per run and must match between sides.
@@ -480,6 +482,25 @@ What the browser suite drives, and why:
 | memory | WebKitLegacy process committed MB after the run (lower), sampled by the engine | during the above | info | same |
 
 Measured noise for planning: Speedometer on the 780, 4 runs per configuration: base 7.95-8.24 (3.6 % range), bmalloc 8.83-8.91 (0.9 %) *(measured, `perf780/evidence/results-780.txt`)*. On an arm64 VM, the same configuration gave 3.37-4.07 (19 %) *(measured, `build-vm/raster2-arm64/vm/sm-results.txt`, the `b*-fixed-*` rows)*.
+
+**Page kit licensing (Q26).** The page kit ships `LICENSES/` (the full upstream license texts) and a `NOTICE` file with one entry per component: name, version, license (SPDX id), copyright holder, source URL and upstream commit. The package build refuses to package a page kit whose `NOTICE` does not cover every top-level component directory. The page kit is built from the upstream repositories at pinned commits, not from the scraped cache used by perf780: that cache (`build-arm64/perf-midframe/inst/sp-cache.tar`, a crawl of browserbench.org) contains **no license files at all** and has query-string artefact files (`jetstreams.svg__q<hash>`). What the local copies show (checked 2026-12-16 in that cache, which holds Speedometer 3.1 and JetStream 2.2, and in the in-tree copy `WebKit-wk2-clang/PerformanceTests/JetStream2`, which is JetStream 2.1):
+
+| Component | License evidence in the local copies | Redistribution |
+|---|---|---|
+| Speedometer 3.1 harness (`resources/*.mjs`) | Apple 2-clause BSD header in `resources/statistics.mjs:2-11`; `main.mjs` and most harness files carry no header; no top-level `LICENSE` in the cache | Likely fine (BSD-2-Clause), but the upstream repository's `LICENSE` must be obtained and shipped; not verified locally |
+| Speedometer 3.1 workloads (TodoMVC variants, news site, editors, charts, stock charts) | Bundled third-party code: React, Lit, jQuery, Vue, Preact, Handlebars, Underscore, nanoid, Chart.js, CodeMirror, Tiptap, Next.js, Nuxt; headers found: `@license MIT`, "MIT License", `SPDX-License-Identifier: BSD-3-Clause` (12×), Apache-2.0 (Adobe Spectrum CSS in the six `*-complex` workloads, e.g. `todomvc/vanilla-examples/javascript-es6-webpack-complex/dist/big-dom.css:3-5`) | Fine (MIT, BSD-3-Clause, Apache-2.0); Apache-2.0 needs its text and any upstream NOTICE carried along. Many bundles are minified; their upstream licenses must come from the Speedometer repository's per-workload sources, not from the minified files |
+| JetStream 2.2 driver (`JetStreamDriver.js`) and Apple-authored tests | Apple 2-clause BSD (`JetStreamDriver.js:3-12`; "Copyright (C) 2017 Apple" 178× in the 2.1 tree) | Fine |
+| JetStream: web-tooling-benchmark | V8 project BSD-3-Clause (`PerformanceTests/JetStream2/web-tooling-benchmark/LICENSE`) plus bundled MIT code | Fine |
+| JetStream: Octane `gbemu-part1.js`/`-part2.js` | "GNU General Public License version 2" (`Octane/gbemu-part1.js:3-6`, GPL-2.0-only) | **Flag:** redistributable only under GPL-2.0 terms: ship the GPL-2.0 text and the (unminified) source, which these files are. Allowed as separate files aggregated in the package, not linked with renkubench. Must be listed as GPL-2.0-only in `NOTICE` |
+| JetStream: Octane `box2d.js`, `deltablue.js`, `pdfjs.js` | GPL "version 2 of the License, or (at your option) any later version" headers (`box2d.js:470-479`, `deltablue.js:5-14`, `pdfjs.js:5-14`) | **Flag:** same GPL obligations as above (GPL-2.0-or-later) |
+| JetStream: SunSpider `date-format-xparb.js` (+ `worker/bomb-subtests` copy) | LGPL (`SunSpider/date-format-xparb.js:5-10`) | **Flag:** LGPL text required; fine as a separate source file |
+| JetStream: SunSpider `base64.js` (+ `string-base64.js` copy) | MPL 1.1/GPL 2.0/LGPL 2.1 tri-license (`SunSpider/base64.js:2-26`) | Fine; choose and record one (e.g. MPL-1.1) in `NOTICE` |
+| JetStream: SunSpider `string-unpack-code.js` (+ worker copy) | Packed library code "dual licensed under the MIT (MIT-LICENSE.txt) and GPL (GPL-LICENSE.txt) licenses" (`SunSpider/string-unpack-code.js:28`) | Fine under MIT; record it |
+| JetStream: SeaMonster `sjlc.js` | Dual "BSD license or ... GNU GPL, version 2.0" (`SeaMonster/sjlc.js:4`) | Fine under BSD; record it |
+| `scroll.html` | Written for perf780 (`perf780/tools/scroll.html`, 1508 lines of generated markup and a small rAF loop), no license header | Needs a license chosen by its author before it goes into the public repository (Q28) |
+| Result shim (`srv.py` SHIM) | Written for perf780, no license header | Same as `scroll.html` (Q28) |
+
+No component found locally is under a license that forbids redistribution. The GPL/LGPL items are the ones that add obligations (full license texts, source availability, correct `NOTICE` entries) and need care in how the package states its own license: the renkubench code keeps its own license, and the page kit is described as an aggregate of separately licensed files. This is a reading of file headers, not legal advice; JetStream 2.2's and Speedometer 3.1's upstream repositories may carry additional `LICENSE` files that change the picture and must be checked at the pinned commits.
 
 A WebKit2 variant (`browser-wk2`, MiniBrowser or NetNegative) is possible later. Its results get `engine=webkit2` in the fingerprint and are never compared with WebKitLegacy results.
 
@@ -538,8 +559,8 @@ The campaign's "changed identity files" (§7.4) is what the engine can see itsel
 
 The host cross-check is gone, and nothing inside the machine can check `system_time()` by itself: the real-time clock is derived from it (`time.cpp:56-58`). Replacement:
 
-- **NTP check (optional).** If `ntp_server` is set and the network is up, the engine sends one SNTP query at run start and one at run end (outside timed windows) and compares the NTP elapsed time with the `system_time()` elapsed time over the whole run. Over a ≥ 5 min run, network jitter of tens of ms is < 0.1 %. If the ratio differs from 1 by more than 0.5 % *(estimate)*, every row of the run is flagged `CLOCK_SKEW`. This catches a wrong timer frequency on a new port, a drifting guest clock and a broken timer patch. Status `clock = ntp-checked` in `run.json`.
-- **Otherwise** the run is `CLOCK_UNCHECKED`.
+- **NTP check (on by default when networking is up, Q27 resolved).** Networking counts as up when a non-loopback interface has an address (`getifaddrs`). Then the engine sends one SNTP query to `ntp_server` (default `pool.ntp.org`; `-` disables the check) at run start and one at run end (outside timed windows) and compares the NTP elapsed time with the `system_time()` elapsed time over the whole run. Over a ≥ 5 min run, network jitter of tens of ms is < 0.1 %. If the ratio differs from 1 by more than 0.5 % *(estimate)*, every row of the run is flagged `CLOCK_SKEW`. This catches a wrong timer frequency on a new port, a drifting guest clock and a broken timer patch. Status `clock = ntp-checked` in `run.json`.
+- **Otherwise** (no network, check disabled, or a query that does not answer within 2 s *(estimate)*) the check is skipped silently: no warning, no retry, and the run is `CLOCK_UNCHECKED` with the reason recorded in `run.json`.
 
 Consequence for verdicts (V7, revised): `CLOCK_SKEW` blocks verdicts. `CLOCK_UNCHECKED` does **not** block verdicts on bare metal in general, because base and candidate run on the same timer hardware and a constant rate error cancels in relative gains. It does block them when (a) the campaign changes timekeeping code (the timer row of §5.5, or `kernel_<arch>` changed and the user marks the patch as timer-related), or (b) the machine has never had one checked run (new ports must show the timer runs at the right rate once). On VMs, `CLOCK_UNCHECKED` lowers nothing further than §8.5 already does.
 
@@ -684,7 +705,7 @@ VM results never appear in the same table as bare-metal results, and the report 
 
 ### 8.6 Fingerprint and comparability
 
-Two runs are comparable only if these match: `machine_name` and detected hardware (arch, CPU model and count, RAM), `env` (incl. declared hypervisor and acceleration), `kit_id`, suite versions, tier, `frontend` (for draw and browser suites; recommended for all), `display` (draw), `engine` + JIT options (browser), port binary versions used by the suite (7z, gcc), and every `compare_constraints` field of the active quirks (e.g. `uptime_band`). The only thing allowed (and expected) to differ is the system under test (§7.4).
+Two runs are comparable only if these match: `machine_name` and detected hardware (arch, CPU model and count, RAM), `env` (incl. declared hypervisor and acceleration), the suite's `suite_kit_id` (§4.1; the whole-kit `kit_id` may differ), suite versions, tier, `frontend` (for draw and browser suites; recommended for all), `display` (draw), `engine` + JIT options (browser), port binary versions used by the suite (7z, gcc), and every `compare_constraints` field of the active quirks (e.g. `uptime_band`). The only thing allowed (and expected) to differ is the system under test (§7.4).
 
 `compare` accepts run directories from any machine (copied over) and applies the same check: runs from different machines are refused as `INCOMPARABLE: machine`, never merged. Comparing several machines side by side as separate, labeled tables (no cross-machine verdicts) is Q24.
 
@@ -760,7 +781,7 @@ No absolute performance claims across machines. No numbers from runs outside the
 | `rpi4/bench/tools/suite.sh`, `alpha.sh`, `cc.sh` | Retired. Bench lists become suite manifests; `alpha.sh` becomes `processes = 3`; `cc.sh` workloads are spawned by the engine. Lock convention kept |
 | `rpi4/bench/run.sh` | Retired. Host-measured boot timing is replaced by the inside boot stamp (§5.4.5); results measured the old way are not comparable with the new boot metrics |
 | `rpi4/bench/tools/efi-guard.sh` | Stays as a documented **manual** pre-reboot check for Pi users (run from another machine, as today); the app shows the reminder (quirk `uefi-nvstore-fill`). An on-machine read-only check is Q25 |
-| `rpi4/bench/kit/`, `kit-src/` | Become `kits/build/arm64.sh` and the kit inside the arm64 package. Binaries reused (same sha256) → same `kit_id` if nothing else changes |
+| `rpi4/bench/kit/`, `kit-src/` | Become `kits/build/arm64.sh` and the kit inside the arm64 package. Binaries reused (same sha256, same cross-clang toolchain, Q20) → same `suite_kit_id` for the kernel, cpu, draw and compile suites; the whole-kit `kit_id` changes because helpers and the page kit are added (§4.1) |
 | `rpi4/bench/results/` (~100 runs) | Importable read-only into `history.jsonl` with `schema:1` (`renkubench import-legacy <dir>`); the A/A pairs in §8.2 can seed calibration if the kit is unchanged. Old boot rows are host-measured and are imported as `info` |
 | openssl sentinel | Replaced by `rb_sentinel` after a side-by-side period (Q11) |
 | `perf780/tools/bench-a.sh`, `queue-a.sh`, `matrix.sh` | Retired. Patterns kept (lock, foreign guard, contamination retry) in the engine |
@@ -793,15 +814,16 @@ No absolute performance claims across machines. No numbers from runs outside the
 | Q16 | Serial capture for a firmware/loader/kernel boot split | **Obsolete with R7** (no host). `boot_timeline` syslog lines (§5.4.5) cover loader and kernel milestones on arm64 images that carry `Source-boot-timeline` |
 | Q17 | Serial transport for bring-up | **Obsolete with R7** (no transports) |
 | Q18 | GUI toolkit details: plain Interface Kit layouts (`BLayoutBuilder`), `BColumnListView` for results (private `columnlistview` library, as NetNegative links it, `NetNegative/Makefile:57`), or public classes only? | Interface Kit layouts; `BColumnListView` is convenient but private/unstable API, so prefer `BListView`/`BOutlineListView` unless the dependency is accepted |
-| Q19 | Application signature and package name | `application/x-vnd.RenkuOS-RenkuBench`, package `renkubench` |
-| Q20 | Packaging: recipe in RenkuOSPorts (native build per arch by haikuporter, published like haikuwebkit), in-repo build scripts that cross-build and `package create` the hpkg, or both? A native recipe build would build the kit with the port's gcc rather than the cross clang used today, which gives a different `kit_id` | Both: in-repo cross build for development and for reproducing the kit exactly; a RenkuOSPorts recipe for distribution once stable. One of them is declared the source of the published kit, and its `kit_id` is printed in the release notes |
+| Q19 | Application signature and package name | **Resolved (user decision, 2026-12-16):** signature `application/x-vnd.Druware-RenkuBench`, package `renkubench` (§2.2, §2.6) |
+| Q20 | Packaging: RenkuOSPorts recipe (native build), in-repo cross build, or both? | **Resolved (user decision, 2026-12-16):** cross-built from this repository by the per-arch cross build scripts, keeping continuity with the existing cross-clang arm64 kit (byte-identical binaries, same `suite_kit_id`, §4.1-4.2). A RenkuOSPorts recipe may wrap the cross-built output later but must not rebuild the kit natively |
 | Q21 | Default run root: `/boot/home/RenkuBench`, `~/config/settings/RenkuBench/runs` (settings dir is meant for small files), or user-chosen on first start? | `/boot/home/RenkuBench` by default, changeable in settings; never on a volume a storage suite measures |
 | Q22 | C++ version | C++17 (both gcc 13 and clang 19 in use here support it fully); C++20 only if a concrete need appears |
 | Q23 | GUI runs: allowed for PR evidence at all? | Allowed but labeled `frontend=gui` and not comparable with CLI runs for draw/browser; the Markdown says which front end was used. Recommend CLI `--quiet` for PR evidence |
 | Q24 | `compare` with logs from other machines: refuse only, or also show multi-machine side-by-side tables without verdicts? | Refuse verdicts always; a side-by-side "informational, different machines" table later if wanted |
 | Q25 | Port the Pi UEFI NV store check (`efi-guard.sh check`, read-only: copy `RPI_EFI.fd` off the ESP and walk the store) into the app or a helper, so it runs on the Pi itself before reboots? | Yes as a read-only helper later; `restore` stays a manual procedure |
-| Q26 | Can the Speedometer/JetStream page copies be redistributed in a public package? | Check the benchmarks' licenses before publishing; otherwise the package ships a fetch-and-verify step (sha256 list) that the user runs once, outside any measurement |
-| Q27 | NTP for the clock check: is an SNTP query from the app acceptable (network traffic outside timed windows), and which server default? | Off by default (`ntp_server -`); documented as needed for timer patches and new ports |
+| Q26 | Can the Speedometer/JetStream page copies be redistributed in a public package? | **Resolved (user decision, 2026-12-16):** bundled in the package for now, with `LICENSES/` and a `NOTICE` per component (license, source URL, commit); a separate download step later (§13). License findings and flagged GPL/LGPL components: §5.4.6 "Page kit licensing" |
+| Q27 | NTP for the clock check | **Resolved (user decision, 2026-12-16):** allowed; on by default when networking is up, skipped silently otherwise (run `CLOCK_UNCHECKED` per §6.2). Default server `pool.ntp.org` (my choice; changeable, `-` disables) |
+| Q28 | License for the perf780-written page parts (`scroll.html`, the result shim) before they go into the public repository and package | The author picks one (MIT would match the rest of the RenkuOS-authored code headers seen in this workspace) and adds headers |
 
 ## 13. Deferred / stubs
 
@@ -814,6 +836,7 @@ Decisions recorded 2026-12-16: initial scope is arm64 and x86_64 (bare metal and
 | Deferred columns in §4.4 | riscv64/ppc package availability | Reference only | Arch enabled | Re-check against the current build repositories |
 | `browser-wk2` | §5.4.6 | Not in any manifest | haikuwebkit2 published for the arch | `engine=webkit2` fingerprint field, MiniBrowser/NetNegative driver |
 | `storage`, `net` suites | §5.4.7 | Not in any manifest | A user need | Scratch volume setting; peer helper |
+| Page kit download step | §5.4.6 (pages are bundled for now, Q26) | Not implemented; the package carries the pages | Package size, a license concern found at the pinned upstream commits, or a wish to update pages without a package release | `renkubench fetch-pages`: download from the pinned upstream commits, verify against the page kit's sha256 list, install with `LICENSES/` and `NOTICE`; never during a run. The browser suite's `suite_kit_id` must come out the same as with the bundled copy |
 
 Removed with R7 (no longer stubs): the `serial` and `vm-disk` transports, the `reboot_to_marker_s` boot metric, the riscv64/ppc target profile templates (machine facts are now detected plus the settings file).
 
