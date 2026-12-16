@@ -1,0 +1,23 @@
+renkubench
+Copyright (c) 2026 Druware. MIT License, see LICENSE.
+
+The renkubench package bundles third-party content in its kit. Each item keeps its own terms.
+
+1. Benchmarks from Haiku's source tree, src/tests/system/benchmarks (kit: syscallbenchTest,
+   ctxbenchTest, forkbenchTest, execbenchTest, memspeed_wall)
+   syscallbench.c, forkbench.c, execbench.c, memspeed.c: their headers say they come from
+   ftp://ftp.netbsd.org/pub/NetBSD/misc/gmcgarry/bench/ (forkbench.c adds "From 4.4 BSD
+   sys/tests/benchmarks/forks.c"). ctxbench.c states no origin. None carries a license header;
+   they are redistributed as part of Haiku's source tree and covered by Haiku's licensing
+   (https://github.com/haiku/haiku, License.md). The kit's execbenchTest is built from a modified
+   copy, kits/src/execbench.c (buffer-overflow fix: larger buffers, snprintf; same measurement).
+
+2. Haiku test sources under the MIT License (per their headers)
+   src/tests/system/kernel/syscall_time.cpp (kit: syscall_time): Copyright 2005 Axel Dörfler.
+   src/tests/servers/app/benchmark/*.cpp (kit: Benchmark): Copyright 2008-2009 Stephan Aßmus.
+   src/tests/servers/app/alpha_composite/*.cpp (kit: AlphaCompositeBenchmark,
+   AlphaCompositeExactTest): MIT (SPDX-License-Identifier: MIT), copyright as in the file headers.
+   src/tests/system/benchmarks/compile_bench.sh (kit: compile_bench.sh): Haiku source tree.
+
+3. SQLite amalgamation 3.55.0 (kit: sqlite3.c, sqlite3.h), public domain.
+   https://sqlite.org/2026/sqlite-amalgamation-3550000.zip
