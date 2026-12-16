@@ -12,7 +12,7 @@ CXX      ?= g++
 AR       ?= ar
 CXXFLAGS ?= -O2 -Wall
 LDFLAGS  ?=
-LIBS     ?=
+LIBS     ?= -lnetwork
 OUT      ?= out/native
 
 RB_FLAGS := -std=c++17 -I$(SRCDIR)/engine -DRB_VERSION=\"$(VERSION)\"
@@ -22,11 +22,12 @@ PORTABLE_SRC := $(addprefix $(SRCDIR)/engine/,Sha256.cpp KeyValue.cpp \
 	Environment.cpp DeviceList.cpp Settings.cpp Process.cpp FileUtil.cpp \
 	Manifest.cpp Parsers.cpp Plan.cpp Results.cpp KitInfo.cpp Lock.cpp \
 	Platform.cpp Runner.cpp Run.cpp Json.cpp RunData.cpp Compare.cpp Report.cpp \
-	Commands.cpp)
+	Commands.cpp Ntp.cpp Overlay.cpp)
 # Engine sources that need libroot (driver_settings, OS.h, FindDirectory.h, team info).
 HAIKU_SRC := $(addprefix $(SRCDIR)/engine/,DriverSettings.cpp Detect.cpp PlatformHaiku.cpp)
 TEST_SRC := $(SRCDIR)/tests/test_engine.cpp $(SRCDIR)/tests/test_stage2.cpp \
-	$(SRCDIR)/tests/test_stage3.cpp $(SRCDIR)/tests/MiniDriverSettings.cpp
+	$(SRCDIR)/tests/test_stage3.cpp $(SRCDIR)/tests/test_stage4.cpp \
+	$(SRCDIR)/tests/MiniDriverSettings.cpp
 
 ENGINE_OBJ := $(patsubst $(SRCDIR)/engine/%.cpp,$(OUT)/obj/%.o,$(PORTABLE_SRC) $(HAIKU_SRC))
 HEADERS := $(wildcard $(SRCDIR)/engine/*.h)
@@ -59,6 +60,7 @@ $(OUT)/RenkuBench: $(OUT)/obj/main.o $(OUT)/libengine.a
 	$(CXX) $(LDFLAGS) $(OUT)/obj/main.o $(OUT)/libengine.a $(LIBS) -o $@
 
 TEST_OBJ := $(OUT)/obj/test_engine.o $(OUT)/obj/test_stage2.o $(OUT)/obj/test_stage3.o \
+	$(OUT)/obj/test_stage4.o \
 	$(OUT)/obj/test_MiniDriverSettings.o
 
 $(OUT)/renkubench_tests: $(TEST_OBJ) $(OUT)/libengine.a

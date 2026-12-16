@@ -130,8 +130,13 @@ std::string
 FormatComparison(const Comparison& comparison, bool markdown)
 {
 	std::ostringstream out;
-	if (comparison.a.empty() || comparison.b.empty())
-		return "nothing to compare\n";
+	if (comparison.a.empty() || comparison.b.empty()) {
+		std::string text = (comparison.incomparable.empty() ? std::string("nothing to compare")
+			: comparison.incomparable) + "\n";
+		for (const std::string& run : comparison.discarded)
+			text += "discarded (OVERLAY_NOT_APPLIED): " + run + "\n";
+		return text;
+	}
 	const RunData& base = *comparison.a[0];
 	const RunData& candidate = *comparison.b[0];
 	bool vm = comparison.env.compare(0, 2, "vm") == 0;
@@ -160,10 +165,14 @@ FormatComparison(const Comparison& comparison, bool markdown)
 		<< "; OS " << base.osBuild << "\n";
 	out << bullet << "Candidate (B): " << comparison.b.size() << " run(s): "
 		<< RunIds(comparison.b) << "; OS " << candidate.osBuild << "\n";
-	out << bullet << "Mode: image (each run is one block); tier " << base.tier << "; frontend "
+	out << bullet << "Mode: " << base.mode << (base.mode == "overlay"
+			? " (candidate libraries via LIBRARY_PATH; each run is one block in one session)"
+			: " (each run is one block)")
+		<< "; tier " << base.tier << "; frontend "
 		<< base.frontend << "; kit " << base.kitId
 		<< (candidate.kitId != base.kitId ? " / " + candidate.kitId : "") << "\n";
-	out << bullet << "Changed on machine: ";
+	out << bullet << (base.mode == "overlay" ? "Changed (system files and overlay libraries): "
+		: "Changed on machine: ");
 	if (comparison.identity == "NO_CHANGE")
 		out << "nothing (NO_CHANGE: all verdicts withheld)\n";
 	else if (comparison.identity.compare(0, 10, "CONFOUNDED") == 0)
@@ -281,6 +290,8 @@ FormatComparison(const Comparison& comparison, bool markdown)
 	if (vm)
 		out << bullet << "VM: HOST_CONDITIONS_UNKNOWN (host load, thermal state and other "
 			"guests cannot be checked from inside)\n";
+	for (const std::string& run : comparison.discarded)
+		out << bullet << "Discarded block (OVERLAY_NOT_APPLIED, SPEC §8.4): " << run << "\n";
 	if (base.schema == 1 || candidate.schema == 1)
 		out << bullet << "Includes shell-harness runs (schema 1, imported read-only; machine "
 			"and environment as declared on the command line)\n";

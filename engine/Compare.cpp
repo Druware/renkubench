@@ -378,25 +378,44 @@ ParseCalibration(const std::string& text, Calibration* calibration)
 // ---- comparison ----
 
 Comparison
-Compare(const std::vector<const RunData*>& a, const std::vector<const RunData*>& b,
+Compare(const std::vector<const RunData*>& sideA, const std::vector<const RunData*>& sideB,
 	const CompareOptions& options)
 {
 	Comparison comparison;
+	// SPEC §8.4: an OVERLAY_NOT_APPLIED block is discarded.
+	auto keep = [&comparison](const std::vector<const RunData*>& side) {
+		std::vector<const RunData*> kept;
+		for (const RunData* run : side) {
+			if (std::find(run->runFlags.begin(), run->runFlags.end(), "OVERLAY_NOT_APPLIED")
+					!= run->runFlags.end())
+				comparison.discarded.push_back(run->id);
+			else
+				kept.push_back(run);
+		}
+		return kept;
+	};
+	std::vector<const RunData*> a = keep(sideA);
+	std::vector<const RunData*> b = keep(sideB);
 	comparison.a = a;
 	comparison.b = b;
 	std::vector<const RunData*> all = a;
 	all.insert(all.end(), b.begin(), b.end());
-	if (a.empty() || b.empty())
+	if (a.empty() || b.empty()) {
+		comparison.incomparable = "OVERLAY_NOT_APPLIED: no valid block on side "
+			+ std::string(a.empty() ? "A" : "B");
 		return comparison;
+	}
 	const RunData& first = *all[0];
 	comparison.env = first.env;
 
 	// SPEC §8.6: run-level fingerprint and tier (§8.4: tier differs -> refused).
 	std::vector<std::pair<std::string, std::string>> reference = FingerprintFields(first);
 	reference.emplace_back("tier", first.tier);
+	reference.emplace_back("mode", first.mode);
 	for (const RunData* run : all) {
 		std::vector<std::pair<std::string, std::string>> fields = FingerprintFields(*run);
 		fields.emplace_back("tier", run->tier);
+		fields.emplace_back("mode", run->mode);
 		for (size_t i = 0; i < fields.size() && comparison.incomparable.empty(); i++) {
 			if (fields[i].second != reference[i].second)
 				comparison.incomparable = "INCOMPARABLE: " + fields[i].first;
@@ -446,7 +465,7 @@ Compare(const std::vector<const RunData*>& a, const std::vector<const RunData*>&
 	bool envVmHw = first.env == "vm-hw";
 	bool envVmEmulated = first.env == "vm-emulated" || (first.env.compare(0, 2, "vm") == 0
 		&& !envVmHw);
-	bool anyClockChecked = false;
+	bool anyClockChecked = options.checkedMachines.count(first.machine) != 0;
 	for (const RunData* run : all)
 		anyClockChecked = anyClockChecked || run->clockChecked;
 

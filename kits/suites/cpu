@@ -1,9 +1,8 @@
 # cpu suite (SPEC §5.4.2). Manifest format: engine/Manifest.h.
-# Data only until stage 4: the engine does not run this suite yet; compare uses
-# the classes, bench ids and kit_items. Bench ids follow the Pi shell harness.
+# Bench ids follow the Pi shell harness, so its results stay comparable where the
+# suite_kit_id matches (SPEC §11).
 name		cpu
 version		1
-runnable	no
 kit_items	libroot_bench memspeed_wall
 
 # libroot rows whose A/A spread is > 10 % are info (SPEC §5.4.2): 4-thread malloc,

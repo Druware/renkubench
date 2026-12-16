@@ -15,6 +15,8 @@
 
 namespace rb {
 
+struct NtpPoint;
+
 /** @brief One running team (process): id and command line. */
 struct TeamEntry {
 	int32_t id = 0;
@@ -42,6 +44,13 @@ public:
 	virtual std::string SyslogPath();
 	/** @brief Identifies the current boot (resume is refused across boots). */
 	virtual std::string BootId();
+	/** @brief Network check of SPEC §6.2 (default: rb::NetworkUp()). */
+	virtual bool NetworkUp(std::string* reason);
+	/** @brief Default: rb::ResolveNtpServer() bounded by kDnsTimeoutUs (reason dns-timeout). */
+	virtual bool ResolveNtpServer(const std::string& server, std::string* address,
+		std::string* reason);
+	/** @brief Default: rb::QueryNtp() with this platform's clock. */
+	virtual bool QueryNtp(const std::string& address, NtpPoint* point, std::string* reason);
 };
 
 #ifdef __HAIKU__

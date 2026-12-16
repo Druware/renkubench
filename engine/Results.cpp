@@ -188,7 +188,7 @@ FormatLedgerLine(const LedgerEntry& entry)
 		<< (entry.final ? 1 : 0) << '\t' << Field(entry.raw) << '\t'
 		<< entry.durationUs << '\t' << entry.exitCode << '\t' << entry.signal << '\t'
 		<< Field(JoinFlags(entry.flags)) << '\t' << entry.startUs << '\t'
-		<< Field(entry.note) << '\n';
+		<< Field(entry.note) << '\t' << entry.userUs << '\t' << entry.sysUs << '\n';
 	return line.str();
 }
 
@@ -208,7 +208,7 @@ ParseLedgerLine(const std::string& line, LedgerEntry* entry)
 			break;
 		start = tab + 1;
 	}
-	if (fields.size() != 14)
+	if (fields.size() != 14 && fields.size() != 16)
 		return false;
 	char* end;
 	auto number = [&end](const std::string& field, long long* value) {
@@ -239,6 +239,13 @@ ParseLedgerLine(const std::string& line, LedgerEntry* entry)
 		entry->flags.push_back(flag);
 	entry->startUs = startUs;
 	entry->note = Unfield(fields[13]);
+	if (fields.size() == 16) {
+		long long user, system;
+		if (!number(fields[14], &user) || !number(fields[15], &system))
+			return false;
+		entry->userUs = user;
+		entry->sysUs = system;
+	}
 	return true;
 }
 

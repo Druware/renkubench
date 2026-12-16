@@ -11,10 +11,31 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern char** environ;
+
 namespace rb {
 
+std::vector<std::string>
+EnvironmentWith(const std::vector<std::string>& overrides)
+{
+	std::vector<std::string> environment;
+	for (char** variable = environ; *variable != nullptr; variable++) {
+		std::string entry(*variable);
+		std::string name = entry.substr(0, entry.find('='));
+		bool replaced = false;
+		for (const std::string& override : overrides)
+			replaced = replaced || override.compare(0, name.size() + 1, name + "=") == 0;
+		if (!replaced)
+			environment.push_back(entry);
+	}
+	environment.insert(environment.end(), overrides.begin(), overrides.end());
+	return environment;
+}
+
+
 int
-RunAndCapture(const std::vector<std::string>& argv, std::string* output)
+RunAndCapture(const std::vector<std::string>& argv, std::string* output,
+	const std::vector<std::string>& environment)
 {
 	output->clear();
 	if (argv.empty())
@@ -28,6 +49,14 @@ RunAndCapture(const std::vector<std::string>& argv, std::string* output)
 	for (const std::string& arg : argv)
 		args.push_back(const_cast<char*>(arg.c_str()));
 	args.push_back(nullptr);
+	// Programs without '/' are looked up in PATH, before fork.
+	std::string program = argv[0].find('/') == std::string::npos ? FindInPath(argv[0])
+		: argv[0];
+	std::vector<std::string> childEnvironment = EnvironmentWith(environment);
+	std::vector<char*> envp;
+	for (std::string& variable : childEnvironment)
+		envp.push_back(&variable[0]);
+	envp.push_back(nullptr);
 
 	pid_t child = fork();
 	if (child < 0) {
@@ -44,7 +73,10 @@ RunAndCapture(const std::vector<std::string>& argv, std::string* output)
 		dup2(pipeFds[1], STDOUT_FILENO);
 		close(pipeFds[0]);
 		close(pipeFds[1]);
-		execvp(args[0], args.data());
+		// execve with an explicit environment (replacing environ before execvp does not
+		// work on Haiku); the program was resolved before fork (no allocation here).
+		if (!program.empty())
+			execve(program.c_str(), args.data(), envp.data());
 		_exit(127);
 	}
 

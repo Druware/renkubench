@@ -105,6 +105,12 @@ SuiteFromTree(const SettingsNode& root, SuiteSpec* suite, std::string* error)
 			return false;
 		}
 		bench.gate = gate == "yes";
+		std::string parallel = node.Value("parallel", "1");
+		bench.parallel = parallel == "ncpu" ? 0 : ParsePositive(parallel);
+		if (bench.parallel < 0) {
+			*error = suite->name + "/" + bench.id + ": parallel must be a number > 0 or ncpu";
+			return false;
+		}
 		if (const SettingsNode* needs = node.Find("requires"))
 			bench.requiredCaps = needs->values;
 		for (const SettingsNode& child : node.children) {

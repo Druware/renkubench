@@ -112,6 +112,11 @@ build_sentinel() {
 	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_sentinel.c -o $OUT/rb_sentinel.o \
 		&& $CC $LINK_PRE $OUT/rb_sentinel.o $LIBS_C -o $OUT/rb_sentinel
 }
+# 4c. rb_libprobe.c (kits/src): overlay proof helper (SPEC §7.2), plain C.
+build_libprobe() {
+	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_libprobe.c -o $OUT/rb_libprobe.o \
+		&& $CC $LINK_PRE $OUT/rb_libprobe.o $LIBS_C -o $OUT/rb_libprobe
+}
 # 5. ipcbench.cpp (kits/src, out of tree).
 build_ipcbench() {
 	$CC -c $SRC/ipcbench.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -o $OUT/ipcbench.o \
@@ -126,6 +131,7 @@ record AlphaCompositeBenchmark build_alpha AlphaCompositeBenchmark
 record AlphaCompositeExactTest build_alpha AlphaCompositeExactTest
 record ipcbench build_ipcbench
 record rb_sentinel build_sentinel
+record rb_libprobe build_libprobe
 set +x
 rm -f $OUT/*.o
 
@@ -135,11 +141,13 @@ record sqlite3.c cp "$W/inputs/sqlite3.c" "$OUT/"
 record sqlite3.h cp "$W/inputs/sqlite3.h" "$OUT/"
 
 # 7. The app (engine + CLI) and the engine test binary, same compiler and link as the kit's
-#    BeAPI programs, without libbe. driver_settings.h lives in headers/os/drivers.
+#    BeAPI programs, without libbe, plus libnetwork (SNTP clock check, SPEC §6.2; getifaddrs
+#    is in libnetwork, its header in headers/compatibility/bsd). driver_settings.h lives in
+#    headers/os/drivers.
 set -x
 make -f "$W/app/Makefile" SRCDIR="$W/app" OUT="$W/app-out" CXX="$CC" AR="$AR" \
-	CXXFLAGS="$COMMON $CXXFLAGS $CXXINC $SYSINC -I ../headers/os/drivers" \
-	LDFLAGS="$LINK_PRE" LIBS="$GCCSYS/lib/libstdc++.so $LIBS_C"
+	CXXFLAGS="$COMMON $CXXFLAGS $CXXINC $SYSINC -I ../headers/os/drivers -I ../headers/compatibility/bsd" \
+	LDFLAGS="$LINK_PRE" LIBS="$GCCSYS/lib/libstdc++.so objects/haiku/$ARCH/release/system/libnetwork/libnetwork.so $LIBS_C"
 # Application signature and flags as resources (read by the registrar through BAppFileInfo).
 LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/rc/rc -o "$W/app-out/RenkuBench.rsrc" "$W/app/kits/package/RenkuBench.rdef"
 LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/xres -o "$W/app-out/RenkuBench" "$W/app-out/RenkuBench.rsrc"

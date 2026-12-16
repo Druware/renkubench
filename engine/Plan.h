@@ -8,8 +8,11 @@
  *   3. per suite: sentinel, idle check, then the benches round-robin
  *      (rep 1 of every bench, then rep 2, ...; SPEC §6.5)
  *   4. closing sentinel
- * Benches whose program is missing from the kit become skip steps, which
- * produce `SKIP:kit:missing` rows without running anything (SPEC §4.3).
+ * Benches that cannot run become skip steps, which produce `SKIP:<reason>`
+ * rows without running anything (SPEC §4.3): `kit:missing` (kit program
+ * absent), `no-cap:<capability>` (suite or bench `requires` not met), and
+ * `no-cap:<program>` (a program outside the kit not found in PATH). A suite
+ * without any runnable bench gets no sentinel or idle check.
  */
 #ifndef RENKUBENCH_PLAN_H
 #define RENKUBENCH_PLAN_H
@@ -39,8 +42,10 @@ struct Step {
 	std::string parser;
 	std::vector<std::string> argv;	///< child command (warm-up, sentinel, bench)
 	int timeoutS = 0;
+	int processes = 1;			///< sequential processes per rep (SPEC §5.1)
+	int parallel = 1;			///< concurrent copies per rep (SPEC §5.4.4)
 	int64_t settleUs = 0;		///< settle steps only
-	std::string reason;			///< skip steps only, e.g. "kit:missing"
+	std::string reason;			///< skip steps only, e.g. "kit:missing", "no-cap:desktop"
 };
 
 /** @brief Inputs of plan building besides the manifests. */
@@ -55,6 +60,10 @@ struct PlanOptions {
 	int sentinelTimeoutS = 60;
 	/** Returns true if @p path is an executable file (injected for tests). */
 	std::function<bool(const std::string&)> isExecutable;
+	/** Full path of a program given without '/', "" if not found (PATH lookup). */
+	std::function<std::string(const std::string&)> resolveProgram;
+	/** True if capability @p name (desktop, compiler, 7z) is present; unset = all present. */
+	std::function<bool(const std::string&)> hasCapability;
 };
 
 /**

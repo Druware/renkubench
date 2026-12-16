@@ -55,6 +55,7 @@ struct RunData {
 	std::string hypervisor;
 	std::string acceleration;
 	std::string frontend;		///< cli, gui, shell-harness
+	std::string mode = "image";	///< image or overlay (SPEC §7.2, §7.3)
 	std::string tier;
 	std::string label;
 	std::string appVersion;
@@ -69,7 +70,8 @@ struct RunData {
 	std::vector<std::string> runFlags;	///< ENV_*, CLOCK_* that apply to every row
 	std::map<std::string, std::string> suiteKit;	///< suite -> suite_kit_id
 	std::map<std::string, int> suiteVersion;
-	std::map<std::string, std::string> identity;	///< path -> sha256
+	/** path -> sha256; overlay runs add "overlay:<library>" -> sha256 of the mapped file */
+	std::map<std::string, std::string> identity;
 	std::string done;			///< DONE text ("OK ...")
 	std::vector<ResultRow> rows;
 };
@@ -80,6 +82,13 @@ struct LoadOptions {
 	std::string legacyEnv;					///< "" = undeclared (ENV_UNDECLARED)
 	const std::vector<SuiteSpec>* suites = nullptr;
 };
+
+/**
+ * @brief suite_version of a suite as the Pi shell harness ran it (schema-1 imports):
+ *        kernel, cpu, draw and compile 1; 0 for any other suite. Fixed in the
+ *        importer, independent of the current manifests.
+ */
+int HarnessSuiteVersion(const std::string& suite);
 
 /**
  * @brief Reads a run directory (schema 2, else schema 1).

@@ -95,12 +95,14 @@ struct LedgerEntry {
 	std::vector<std::string> flags;
 	int64_t startUs = 0;	///< system_time() at spawn
 	std::string note;
+	int64_t userUs = 0;		///< children's user CPU time (rusage), us
+	int64_t sysUs = 0;		///< children's system CPU time (rusage), us
 };
 
 /** @brief Tab-separated line with a trailing newline. Empty fields are written as "-". */
 std::string FormatLedgerLine(const LedgerEntry& entry);
 
-/** @brief Inverse of FormatLedgerLine(); false if the line is malformed. */
+/** @brief Inverse of FormatLedgerLine() (also reads 14-field lines without user/sys); false if malformed. */
 bool ParseLedgerLine(const std::string& line, LedgerEntry* entry);
 
 /** @brief n, median, min, max and spread = (max - min) / median (SPEC §9.2). */

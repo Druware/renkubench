@@ -38,6 +38,10 @@ PrintUsage(FILE* stream)
 		"  run --suites <s1,s2,...> --tier <smoke|quick|full> --label <label>\n"
 		"      [--campaign <name> --side <A|B>] [--quiet]\n"
 		"              run benchmark suites; results in <run_root>/runs/<runid>/\n"
+		"  run --suites ... --tier ... --label ... --campaign <name> --overlay-dir <dir>\n"
+		"      [--order ABBAAB] [--quiet]\n"
+		"              overlay A/B in one session: side B's children load the libraries\n"
+		"              in <dir> through LIBRARY_PATH; one run per block\n"
 		"  run --resume <runid> [--quiet]\n"
 		"              continue an interrupted run (same boot only)\n"
 		"  compare [--md] [--timekeeping] [--calib-dir D] [--legacy-machine N]\n"
@@ -110,6 +114,10 @@ Run(int argc, char** argv)
 			request.campaign = argv[++i];
 		else if (arg == "--side" && hasValue)
 			request.side = argv[++i];
+		else if (arg == "--overlay-dir" && hasValue)
+			request.overlayDir = argv[++i];
+		else if (arg == "--order" && hasValue)
+			request.order = argv[++i];
 		else if (arg == "--quiet")
 			request.quiet = true;
 		else {
@@ -150,6 +158,8 @@ Run(int argc, char** argv)
 		action.sa_handler = HandleStopSignal;
 		sigaction(signalNumber, &action, nullptr);
 	}
+	if (!request.overlayDir.empty() && request.side.empty())
+		return rb::ExecuteOverlayCampaign(request, context);
 	return rb::ExecuteRun(request, context);
 }
 

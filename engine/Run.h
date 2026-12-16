@@ -52,6 +52,8 @@ struct RunRequest {
 	std::string resumeId;	///< non-empty: continue this run instead
 	std::string campaign;	///< SPEC §7.1; "" = no campaign
 	std::string side;		///< "A" (base) or "B" (candidate); required with a campaign
+	std::string overlayDir;	///< SPEC §7.2: candidate libraries for side B's children
+	std::string order;		///< overlay campaign block order, default "ABBAAB"
 };
 
 /** @brief Everything a run needs from its surroundings. */
@@ -71,6 +73,13 @@ struct RunContext {
 
 /** @brief Runs (or resumes) one run; returns a RunExit code. */
 int ExecuteRun(const RunRequest& request, RunContext& context);
+
+/**
+ * @brief Overlay campaign (SPEC §7.2): one run per block in @p request.order
+ *        (default A B B A A B), side B's children with the overlay LIBRARY_PATH.
+ * @return The first non-OK exit code, or kExitOk.
+ */
+int ExecuteOverlayCampaign(const RunRequest& request, RunContext& context);
 
 /** @brief "YYYYMMDDTHHMMSSZ" for @p realTimeUs. */
 std::string CompactUtc(int64_t realTimeUs);

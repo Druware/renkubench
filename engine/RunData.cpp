@@ -161,6 +161,17 @@ LoadSchema2(const std::string& dir, const LoadOptions& options, RunData* run,
 				run->identity[member.first.substr(9)] = member.second.string;
 		}
 	}
+	// Overlay runs: the libraries the children really mapped are part of the
+	// identity (SPEC §7.4 overlay_libs), on both sides.
+	run->mode = json.String("mode", "image");
+	if (const JsonValue* overlay = json.Get("overlay")) {
+		if (const JsonValue* libraries = overlay->Get("libraries")) {
+			for (const JsonValue& library : libraries->array) {
+				if (!library.String("sha256").empty())
+					run->identity["overlay:" + library.String("name")] = library.String("sha256");
+			}
+		}
+	}
 	return ReadRows(dir + "/results.jsonl", options, run, error);
 }
 
@@ -232,8 +243,7 @@ LoadSchema1(const std::string& dir, const LoadOptions& options, RunData* run,
 				std::vector<std::string> missing;
 				std::string id = SuiteKitId(kit, suite.kitItems, &missing);
 				run->suiteKit[suite.name] = id.empty() ? "incomplete" : id;
-				// The manifests reproduce the harness's commands (SPEC §11).
-				run->suiteVersion[suite.name] = suite.version;
+				run->suiteVersion[suite.name] = HarnessSuiteVersion(suite.name);
 			}
 		}
 	}
@@ -242,6 +252,21 @@ LoadSchema1(const std::string& dir, const LoadOptions& options, RunData* run,
 }
 
 }	// namespace
+
+
+int
+HarnessSuiteVersion(const std::string& suite)
+{
+	// What the Pi shell harness ran, fixed here and never read from the current
+	// manifests: kernel, cpu and draw v1 used the commands and parsing of the v1
+	// manifests; compile v1 timed cc_sqlite with the harness's `time` wrapper
+	// (manifest v2 uses engine timing). Unknown suites get 0, which matches no
+	// manifest version.
+	static const std::map<std::string, int> versions = {
+		{"kernel", 1}, {"cpu", 1}, {"draw", 1}, {"compile", 1}};
+	auto found = versions.find(suite);
+	return found == versions.end() ? 0 : found->second;
+}
 
 
 bool

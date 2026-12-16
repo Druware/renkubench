@@ -21,4 +21,7 @@ void RunStage2Tests(const std::string& fixtures);
 /** @brief Stage 3 tests (test_stage3.cpp); @p fixtures is the fixture directory. */
 void RunStage3Tests(const std::string& fixtures);
 
+/** @brief Stage 4 unit tests (test_stage4.cpp). */
+void RunStage4Tests();
+
 #endif	// RENKUBENCH_TEST_CHECK_H

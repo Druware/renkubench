@@ -6,11 +6,13 @@
 
 #include "Compare.h"
 #include "FileUtil.h"
+#include "Json.h"
 #include "Report.h"
 #include "RunData.h"
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <sys/stat.h>
 
 namespace rb {
@@ -105,6 +107,26 @@ Pointers(const std::vector<std::unique_ptr<RunData>>& runs)
 }
 
 
+/** @brief Machines with an NTP-checked run under <run_root>/runs (SPEC §6.2 b). */
+std::set<std::string>
+CheckedMachines(const CommandContext& context)
+{
+	std::set<std::string> machines;
+	std::string runsDir = context.runRoot + "/runs";
+	for (const std::string& name : ListNames(runsDir)) {
+		std::string text, error;
+		JsonValue json;
+		if (!ReadFile(runsDir + "/" + name + "/run.json", &text)
+			|| !ParseJson(text, &json, &error))
+			continue;
+		const JsonValue* clock = json.Get("clock");
+		if (clock != nullptr && clock->String("status") == "ntp-checked")
+			machines.insert(json.String("machine"));
+	}
+	return machines;
+}
+
+
 void
 Usage(const CommandContext& context, const char* command)
 {
@@ -159,6 +181,7 @@ CompareCommand(const std::vector<std::string>& args, const CommandContext& conte
 	compareOptions.suites = &context.suites;
 	compareOptions.calibDir = options.calibDir;
 	compareOptions.timekeeping = options.timekeeping;
+	compareOptions.checkedMachines = CheckedMachines(context);
 	Comparison comparison = Compare(a, b, compareOptions);
 	fputs(FormatComparison(comparison, options.markdown).c_str(), context.out);
 	return 0;
@@ -199,6 +222,7 @@ ReportCommand(const std::vector<std::string>& args, const CommandContext& contex
 	compareOptions.suites = &context.suites;
 	compareOptions.calibDir = options.calibDir;
 	compareOptions.timekeeping = options.timekeeping;
+	compareOptions.checkedMachines = CheckedMachines(context);
 	Comparison comparison = Compare(a, b, compareOptions);
 	std::string dir = context.runRoot + "/campaigns/" + campaign;
 	std::string markdown = FormatComparison(comparison, true);

@@ -8,13 +8,17 @@
 #include "Json.h"
 #include "KitInfo.h"
 #include "Lock.h"
+#include "Ntp.h"
+#include "Overlay.h"
 #include "Parsers.h"
+#include "Process.h"
 #include "Results.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
+#include <climits>
 #include <cstdlib>
 #include <ctime>
 #include <map>
@@ -133,6 +137,19 @@ struct RunState {
 	std::map<std::string, std::string> suiteKit;	///< suite -> suite_kit_id
 	std::string sentinelKit;
 	std::vector<std::string> runFlags;
+	// Clock check (SPEC §6.2).
+	std::string clockStatus = "unchecked";
+	std::string clockReason = "not started";
+	std::string ntpServer;
+	std::string ntpAddress;
+	bool haveNtpStart = false;
+	NtpPoint ntpStart;
+	NtpPoint ntpEnd;
+	double clockRatio = 0;
+	bool clockSkew = false;
+	// Overlay mode (SPEC §7.2).
+	std::string overlayDir;		///< realpath of the overlay directory, "" = image mode
+	OverlayCheck overlay;
 	RowContext rowContext;
 	std::vector<Step> plan;
 	std::vector<LedgerEntry> entries;		///< final entry per executed step, plan order
@@ -164,6 +181,10 @@ private:
 	bool _BuildPlan(std::string* error);
 	int _Steps(Runner& runner, bool* interrupted);
 	void _AddRows(const Step& step, const LedgerEntry& entry);
+	bool _ProbeOverlay(const RunnerOptions& options);
+	void _ClockStart();
+	std::string _ClockJson() const;
+	void _ClockEnd();
 	void _Finish(const ThrottleSummary& throttle, Runner& runner, bool interrupted);
 	std::string _RunJson(const ThrottleSummary& throttle, const std::string& done,
 		int64_t endUs, int64_t endRealUs);
@@ -250,6 +271,11 @@ RunExecutor::Execute()
 	if (!extra.empty())
 		options.foreignRegex = "(" + options.foreignRegex + ")|(" + extra + ")";
 	options.idleMinPct = atof(settings.Get("limits.idle_min_pct").c_str());
+	if (!fState.overlayDir.empty() && fState.side == "B") {
+		// Only the children get the overlay; the engine uses the system libraries (SPEC §2.5).
+		options.childEnv.push_back("LIBRARY_PATH="
+			+ OverlayLibraryPath(fState.overlayDir, getenv("LIBRARY_PATH")));
+	}
 
 	int exitCode;
 	{
@@ -277,6 +303,7 @@ RunExecutor::Execute()
 			std::string request = "suites=" + Join(fState.suiteNames, ",") + "\ntier="
 				+ fState.tier + "\nlabel=" + fState.label + "\ncampaign=" + fState.campaign
 				+ "\nside=" + fState.side + "\nblock=" + std::to_string(fState.block)
+				+ "\noverlay_dir=" + fState.overlayDir
 				+ "\nboot_id="
 				+ fPlatform.BootId() + "\nstart_us=" + std::to_string(fState.startUs)
 				+ "\nstart_real_us=" + std::to_string(fState.startRealUs) + "\n";
@@ -289,8 +316,14 @@ RunExecutor::Execute()
 			fState.resumed ? " (resumed)" : "", fState.plan.size(), fState.tier.c_str(),
 			Join(fState.suiteNames, ",").c_str());
 
+		if (!fState.overlayDir.empty() && !_ProbeOverlay(options)) {
+			fState.runFlags.push_back("OVERLAY_NOT_APPLIED");
+			_Print("OVERLAY_NOT_APPLIED: %s\n", fState.overlay.problem.c_str());
+		}
+		_ClockStart();
 		bool interrupted = false;
 		exitCode = _Steps(runner, &interrupted);
+		_ClockEnd();
 		ThrottleSummary throttle = FlagThrottle(&fState.rows,
 			atof(settings.Get("limits.sentinel_drift_max").c_str()));
 		_Finish(throttle, runner, interrupted);
@@ -319,6 +352,19 @@ RunExecutor::_Prepare()
 	} else if (!fRequest.side.empty()) {
 		_Error("--side needs --campaign");
 		return kExitUsage;
+	}
+	if (!fRequest.overlayDir.empty()) {
+		char resolved[PATH_MAX];
+		if (fState.campaign.empty()) {
+			_Error("--overlay-dir needs --campaign");
+			return kExitUsage;
+		}
+		if (realpath(fRequest.overlayDir.c_str(), resolved) == nullptr
+			|| OverlayLibraryNames(resolved).empty()) {
+			_Error("overlay directory " + fRequest.overlayDir + " is missing or has no lib*.so*");
+			return kExitRefused;
+		}
+		fState.overlayDir = resolved;
 	}
 	fState.startUs = fPlatform.Now();
 	fState.startRealUs = fPlatform.RealTimeUs();
@@ -390,6 +436,7 @@ RunExecutor::_PrepareResume()
 	fState.label = fields["label"];
 	fState.campaign = fields["campaign"];
 	fState.side = fields["side"];
+	fState.overlayDir = fields["overlay_dir"];
 	fState.block = atoi(fields["block"].c_str());
 	fState.startUs = strtoll(fields["start_us"].c_str(), nullptr, 10);
 	fState.startRealUs = strtoll(fields["start_real_us"].c_str(), nullptr, 10);
@@ -460,6 +507,17 @@ RunExecutor::_BuildPlan(std::string* error)
 	options.tmpDir = fState.dir + "/tmp";
 	options.cpuCount = std::max(1, atoi(Fact(fContext, "cpu.count").c_str()));
 	options.isExecutable = IsExecutableFile;
+	options.resolveProgram = FindInPath;
+	// Capabilities (SPEC §2.4, §3.2) from the detected facts.
+	options.hasCapability = [this](const std::string& name) {
+		if (name == "desktop")
+			return Fact(fContext, "desktop") == "up";
+		if (name == "compiler")
+			return !Fact(fContext, "cap.gcc").empty() && Fact(fContext, "cap.gcc") != "absent";
+		if (name == "7z")
+			return !Fact(fContext, "cap.7z").empty() && Fact(fContext, "cap.7z") != "absent";
+		return false;
+	};
 	if (!BuildPlan(selected, options, &fState.plan, error))
 		return false;
 
@@ -473,8 +531,7 @@ RunExecutor::_BuildPlan(std::string* error)
 	fState.rowContext.side = fState.side;
 	fState.rowContext.block = fState.block;
 	fState.runFlags = Words(Fact(fContext, "env.flags"));
-	// The NTP clock check (SPEC §6.2) is not implemented yet.
-	fState.runFlags.push_back("CLOCK_UNCHECKED");
+	// CLOCK_UNCHECKED or CLOCK_SKEW is added at the end (_ClockEnd).
 	return true;
 }
 
@@ -572,7 +629,11 @@ RunExecutor::_AddRows(const Step& step, const LedgerEntry& entry)
 
 	std::string text;
 	ReadFile(fState.dir + "/raw/" + entry.raw, &text);
-	std::vector<Measurement> measurements = Parse(step.parser, text);
+	// The engine's own timing is only a measurement if every copy succeeded.
+	bool wallOk = entry.exitCode == 0 && entry.signal == 0;
+	std::vector<Measurement> measurements = step.parser != "wall" ? Parse(step.parser, text)
+		: wallOk ? WallMeasurements(entry.durationUs, entry.userUs, entry.sysUs)
+		: std::vector<Measurement>();
 	for (const std::string& flag : ParseFlags(step.parser, text))
 		base.AddFlag(flag);
 	if (measurements.empty()) {
@@ -593,6 +654,125 @@ RunExecutor::_AddRows(const Step& step, const LedgerEntry& entry)
 		row.klass = suite != nullptr ? suite->ClassOf(measurement.metric) : "info";
 		fState.rows.push_back(row);
 	}
+}
+
+
+void
+RunExecutor::_ClockStart()
+{
+	// SPEC §6.2: one SNTP query at run start and one at the end, outside timed
+	// windows; any failure skips the check silently (CLOCK_UNCHECKED + reason).
+	fState.ntpServer = fContext.settings.Get("ntp_server");
+	std::string saved;
+	if (fState.resumed && ReadFile(fState.dir + "/state/ntp_start", &saved)) {
+		std::istringstream fields(saved);
+		long long local, server, delay;
+		if (fields >> fState.ntpAddress >> local >> server >> delay) {
+			fState.ntpStart.localUs = local;
+			fState.ntpStart.serverUs = server;
+			fState.ntpStart.delayUs = delay;
+			fState.haveNtpStart = true;
+			fState.clockReason = "";
+			return;
+		}
+	}
+	if (fState.resumed && ReadFile(fState.dir + "/state/ntp_skipped", &saved)) {
+		fState.clockReason = saved;
+		return;
+	}
+	std::string reason;
+	if (fState.ntpServer.empty() || fState.ntpServer == "-")
+		reason = "disabled in the settings (ntp_server -)";
+	else if (!fPlatform.NetworkUp(&reason))
+		reason = "no network: " + reason;
+	else if (!fPlatform.ResolveNtpServer(fState.ntpServer, &fState.ntpAddress, &reason)) {
+		// reason as given: "dns-timeout: ..." or "cannot resolve ..."
+	}
+	else if (!fPlatform.QueryNtp(fState.ntpAddress, &fState.ntpStart, &reason))
+		reason = "start query to " + fState.ntpAddress + ": " + reason;
+	else {
+		fState.haveNtpStart = true;
+		fState.clockReason = "";
+		WriteFile(fState.dir + "/state/ntp_start", fState.ntpAddress + " "
+			+ std::to_string(fState.ntpStart.localUs) + " "
+			+ std::to_string(fState.ntpStart.serverUs) + " "
+			+ std::to_string(fState.ntpStart.delayUs) + "\n");
+		return;
+	}
+	fState.clockReason = reason;
+	WriteFile(fState.dir + "/state/ntp_skipped", reason);
+}
+
+
+bool
+RunExecutor::_ProbeOverlay(const RunnerOptions& options)
+{
+	// SPEC §7.2: rb_libprobe with this block's environment maps the overlay
+	// library names; the mapped files show whether the overlay applies.
+	std::vector<std::string> names = OverlayLibraryNames(fState.overlayDir);
+	std::vector<std::string> argv = {fContext.kitDir + "/rb_libprobe"};
+	argv.insert(argv.end(), names.begin(), names.end());
+	std::string output;
+	if (!IsExecutableFile(argv[0])) {
+		fState.overlay.problem = "the kit has no rb_libprobe";
+		return false;
+	}
+	RunAndCapture(argv, &output, options.childEnv);
+	WriteFile(fState.dir + "/state/libprobe.txt", output);
+	fState.overlay = EvaluateProbe(names, ParseProbeOutput(output), fState.overlayDir,
+		fState.side, [](const std::string& path) {
+			char resolved[PATH_MAX];
+			return realpath(path.c_str(), resolved) != nullptr ? std::string(resolved)
+				: std::string();
+		});
+	return fState.overlay.applied;
+}
+
+
+std::string
+RunExecutor::_ClockJson() const
+{
+	std::string json = "{\"status\":" + JsonString(fState.clockStatus)
+		+ ",\"reason\":" + (fState.clockReason.empty() ? "null" : JsonString(fState.clockReason))
+		+ ",\"server\":" + JsonString(fState.ntpServer)
+		+ ",\"address\":" + JsonString(fState.ntpAddress);
+	if (fState.clockStatus == "ntp-checked") {
+		json += ",\"ratio\":" + JsonNumber(fState.clockRatio)
+			+ ",\"skew\":" + (fState.clockSkew ? "true" : "false")
+			+ ",\"limit\":" + JsonNumber(kClockSkewLimit)
+			+ ",\"local_elapsed_us\":" + std::to_string(fState.ntpEnd.localUs
+				- fState.ntpStart.localUs)
+			+ ",\"ntp_elapsed_us\":" + std::to_string(fState.ntpEnd.serverUs
+				- fState.ntpStart.serverUs)
+			+ ",\"delay_start_us\":" + std::to_string(fState.ntpStart.delayUs)
+			+ ",\"delay_end_us\":" + std::to_string(fState.ntpEnd.delayUs);
+	}
+	return json + "}";
+}
+
+
+void
+RunExecutor::_ClockEnd()
+{
+	std::string reason;
+	if (fState.haveNtpStart) {
+		if (!fPlatform.QueryNtp(fState.ntpAddress, &fState.ntpEnd, &reason)) {
+			fState.clockReason = "end query to " + fState.ntpAddress + ": " + reason;
+		} else if ((fState.clockRatio = ClockRatio(fState.ntpStart, fState.ntpEnd)) <= 0) {
+			fState.clockReason = "end point not after start point";
+		} else {
+			fState.clockStatus = "ntp-checked";
+			fState.clockReason = "";
+			fState.clockSkew = std::fabs(fState.clockRatio - 1) > kClockSkewLimit;
+		}
+	}
+	std::string flag = fState.clockStatus != "ntp-checked" ? "CLOCK_UNCHECKED"
+		: fState.clockSkew ? "CLOCK_SKEW" : "";
+	if (flag.empty())
+		return;
+	fState.runFlags.push_back(flag);
+	for (Row& row : fState.rows)
+		row.AddFlag(flag);
 }
 
 
@@ -635,6 +815,20 @@ RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 	std::string quirks;
 	for (const std::string& quirk : Words(settings.Get("quirks")))
 		quirks += (quirks.empty() ? "" : ",") + JsonString(quirk);
+	std::string overlay = "null";
+	if (!fState.overlayDir.empty()) {
+		std::string libraries;
+		for (const OverlayLibrary& library : fState.overlay.libraries) {
+			libraries += (libraries.empty() ? "" : ",") + std::string("{\"name\":")
+				+ JsonString(library.name) + ",\"path\":" + JsonString(library.path)
+				+ ",\"sha256\":" + JsonString(library.sha256) + ",\"from_overlay\":"
+				+ (library.fromOverlay ? "true" : "false") + "}";
+		}
+		overlay = "{\"dir\":" + JsonString(fState.overlayDir) + ",\"applied\":"
+			+ (fState.overlay.applied ? "true" : "false") + ",\"problem\":"
+			+ (fState.overlay.problem.empty() ? "null" : JsonString(fState.overlay.problem))
+			+ ",\"libraries\":[" + libraries + "]}";
+	}
 	std::string detect;
 	for (const auto& item : fContext.facts.Items())
 		detect += (detect.empty() ? "" : ",\n    ") + JsonString(item.first) + ":"
@@ -654,8 +848,9 @@ RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 		+ ",\n  \"helpers\":{\"rb_sentinel\":" + JsonString(fState.sentinelKit) + "}"
 		+ ",\n  \"suites\":[" + suites + "]"
 		+ ",\n  \"flags\":[" + flags + "]"
-		+ ",\n  \"clock\":{\"status\":\"unchecked\",\"reason\":"
-			"\"NTP check (SPEC 6.2) not implemented yet\"}"
+		+ ",\n  \"clock\":" + _ClockJson()
+		+ ",\n  \"mode\":" + (fState.overlayDir.empty() ? "\"image\"" : "\"overlay\"")
+		+ ",\n  \"overlay\":" + overlay
 		+ ",\n  \"quirks\":[" + quirks + "]"
 		+ ",\n  \"sentinel\":{\"mbps\":[" + series + "],\"max_drift\":"
 			+ (throttle.maxDrift < 0 ? "null" : JsonNumber(throttle.maxDrift))
@@ -732,8 +927,19 @@ RunExecutor::_Log(const ThrottleSummary& throttle, Runner& runner, const std::st
 	}
 	if (skipped == 0)
 		log << "skipped        none\n";
-	log << "clock          unchecked (NTP check, SPEC §6.2, not implemented yet)\n"
+	log << "clock          " << (fState.clockStatus == "ntp-checked"
+			? "NTP-checked against " + fState.ntpServer + " (" + fState.ntpAddress + "), ratio "
+				+ Number(fState.clockRatio) + (fState.clockSkew ? ": CLOCK_SKEW" : ": ok")
+			: "unchecked: " + fState.clockReason) << "\n"
 		<< "run flags      " << Join(fState.runFlags, " ") << "\n";
+	if (!fState.overlayDir.empty()) {
+		log << "overlay        " << fState.overlayDir << ", side " << fState.side << ": "
+			<< (fState.overlay.applied ? "proof ok" : "OVERLAY_NOT_APPLIED: " + fState.overlay.problem)
+			<< "\n";
+		for (const OverlayLibrary& library : fState.overlay.libraries)
+			log << "  mapped       " << library.name << " <- " << (library.path.empty()
+				? std::string("(not mapped)") : library.path) << " " << library.sha256 << "\n";
+	}
 
 	log << "\n== Steps\nseq  kind      suite    bench          rep att  dur_s    exit sig "
 		"flags / values\n";
@@ -819,7 +1025,10 @@ RunExecutor::_Log(const ThrottleSummary& throttle, Runner& runner, const std::st
 	log << "blanker kills  " << kills.size() << "\n";
 	for (const std::string& kill : kills)
 		log << "  " << kill << "\n";
-	log << "ntp            not checked\n"
+	log << "ntp            " << (fState.clockStatus == "ntp-checked"
+			? "start delay " + std::to_string(fState.ntpStart.delayUs) + " us, end delay "
+				+ std::to_string(fState.ntpEnd.delayUs) + " us, ratio " + Number(fState.clockRatio)
+			: "not checked (" + fState.clockReason + ")") << "\n"
 		<< "rows           " << fState.rows.size() << "\n"
 		<< "DONE           " << done << "\n";
 	return log.str();
@@ -849,6 +1058,32 @@ SafeName(const std::string& text)
 			c = '_';
 	}
 	return safe.empty() ? std::string("run") : safe;
+}
+
+
+int
+ExecuteOverlayCampaign(const RunRequest& request, RunContext& context)
+{
+	std::string order = request.order.empty() ? "ABBAAB" : request.order;
+	for (char side : order) {
+		if (side != 'A' && side != 'B') {
+			fprintf(context.err, "renkubench: block order may contain only A and B\n");
+			return kExitUsage;
+		}
+	}
+	for (size_t i = 0; i < order.size(); i++) {
+		if (Runner::StopRequested())
+			return kExitInterrupted;
+		RunRequest block = request;
+		block.side = std::string(1, order[i]);
+		fprintf(context.out, "overlay campaign %s: block %zu of %zu, side %s\n",
+			request.campaign.c_str(), i + 1, order.size(), block.side.c_str());
+		fflush(context.out);
+		int result = ExecuteRun(block, context);
+		if (result != kExitOk)
+			return result;
+	}
+	return kExitOk;
 }
 
 

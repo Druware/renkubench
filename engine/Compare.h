@@ -33,6 +33,7 @@
 #include "RunData.h"
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,8 @@ struct CompareOptions {
 	const std::vector<SuiteSpec>* suites = nullptr;	///< for gates (bench `gate yes`)
 	std::string calibDir;		///< "" = no calibration available
 	bool timekeeping = false;	///< the patch changes timekeeping (SPEC §6.2 a)
+	/** Machines with at least one NTP-checked run anywhere (SPEC §6.2 b). */
+	std::set<std::string> checkedMachines;
 };
 
 /** @brief Result for one metric. */
@@ -137,6 +140,7 @@ struct Comparison {
 	std::string identity;		///< "", "NO_CHANGE" or "CONFOUNDED: <reason>"
 	std::vector<std::string> changedFiles;
 	std::string env;			///< env of the runs
+	std::vector<std::string> discarded;	///< runs dropped as OVERLAY_NOT_APPLIED (SPEC §8.4)
 	std::vector<SuiteResult> suites;
 	std::map<std::string, int> labels;		///< label -> count
 	std::map<std::string, int> reasons;		///< reason -> count (all metrics)

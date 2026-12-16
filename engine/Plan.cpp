@@ -37,6 +37,35 @@ SentinelStep(const PlanOptions& options, int index)
 	return step;
 }
 
+/**
+ * @brief Why @p bench cannot run, or "" if it can. Resolves a program given
+ *        without '/' through PATH and rewrites argv[0] to the full path.
+ */
+std::string
+SkipReason(const SuiteSpec& suite, const BenchSpec& bench, const PlanOptions& options,
+	std::vector<std::string>* argv)
+{
+	for (const std::vector<std::string>* caps : {&suite.requiredCaps, &bench.requiredCaps}) {
+		for (const std::string& cap : *caps) {
+			if (options.hasCapability && !options.hasCapability(cap))
+				return "no-cap:" + cap;
+		}
+	}
+	if (argv->empty())
+		return "kit:missing";
+	std::string& program = (*argv)[0];
+	if (program.find('/') == std::string::npos) {
+		std::string path = options.resolveProgram ? options.resolveProgram(program) : program;
+		if (path.empty())
+			return "no-cap:" + program;
+		program = path;
+		return "";
+	}
+	if (options.isExecutable && !options.isExecutable(program))
+		return "kit:missing";
+	return "";
+}
+
 }	// namespace
 
 
@@ -112,14 +141,8 @@ BuildPlan(const std::vector<SuiteSpec>& suites, const PlanOptions& options,
 			continue;
 		anyBench = true;
 
-		Step sentinel = SentinelStep(options, ++sentinels);
-		sentinel.suite = suite.name;
-		plan.push_back(sentinel);
-		Step idle;
-		idle.kind = StepKind::kIdleCheck;
-		idle.suite = suite.name;
-		plan.push_back(idle);
-
+		std::vector<Step> steps;
+		bool anyRunnable = false;
 		for (int rep = 1; rep <= maxReps; rep++) {
 			for (const BenchSpec* bench : benches) {
 				const TierSpec& tier = bench->tiers.at(options.tier);
@@ -133,14 +156,28 @@ BuildPlan(const std::vector<SuiteSpec>& suites, const PlanOptions& options,
 				step.parser = bench->parser;
 				step.argv = ExpandCommand(tier.command, options.kitDir, options.tmpDir);
 				step.timeoutS = bench->timeoutS;
-				if (step.argv.empty()
-					|| (options.isExecutable && !options.isExecutable(step.argv[0]))) {
+				step.processes = bench->processes;
+				step.parallel = bench->parallel == 0 ? std::max(1, options.cpuCount)
+					: bench->parallel;
+				std::string reason = SkipReason(suite, *bench, options, &step.argv);
+				if (!reason.empty()) {
 					step.kind = StepKind::kSkip;
-					step.reason = "kit:missing";
-				}
-				plan.push_back(step);
+					step.reason = reason;
+				} else
+					anyRunnable = true;
+				steps.push_back(step);
 			}
 		}
+		if (anyRunnable) {
+			Step sentinel = SentinelStep(options, ++sentinels);
+			sentinel.suite = suite.name;
+			plan.push_back(sentinel);
+			Step idle;
+			idle.kind = StepKind::kIdleCheck;
+			idle.suite = suite.name;
+			plan.push_back(idle);
+		}
+		plan.insert(plan.end(), steps.begin(), steps.end());
 	}
 	if (!anyBench) {
 		*error = "no bench of the selected suites runs in tier " + options.tier;

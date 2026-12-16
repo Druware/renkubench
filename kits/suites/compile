@@ -1,10 +1,11 @@
 # compile suite (SPEC §5.4.4). Manifest format: engine/Manifest.h.
-# Data only until stage 4: the engine will time these steps itself (wall_s) instead
-# of the shell harness's `time` wrapper, and cc_sqlite_par4 will run ncpu copies at
-# once. Bench ids follow the Pi shell harness.
+# cc_sqlite and cc_sqlite_par4 are timed by the engine itself (parser wall: wall_s from
+# first spawn to last exit, user_s/sys_s from rusage); cc_sqlite_par4 runs one copy per
+# CPU at once. compile_bench.sh times its compile loop with the shell's `time` (parser
+# time), as in the Pi shell harness. Version 2: cc_sqlite moved from the harness's `time`
+# wrapper to engine timing. Bench ids follow the Pi shell harness.
 name		compile
-version		1
-runnable	no
+version		2
 requires	compiler
 kit_items	compile_bench.sh sqlite3.c sqlite3.h
 
@@ -17,17 +18,21 @@ metric_class {
 bench compile_bench {
 	parser		time
 	timeout_s	1800
+	smoke	{ reps 1; command "sh {kit}/compile_bench.sh" }
+	quick	{ reps 3; command "sh {kit}/compile_bench.sh" }
 	full	{ reps 3; command "sh {kit}/compile_bench.sh" }
 }
 
 bench cc_sqlite {
-	parser		time
+	parser		wall
 	timeout_s	1800
+	quick	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3.o" }
 	full	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3.o" }
 }
 
 bench cc_sqlite_par4 {
-	parser		time
+	parser		wall
 	timeout_s	3600
-	full	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3_par.o" }
+	parallel	ncpu
+	full	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3_par{i}.o" }
 }

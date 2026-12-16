@@ -5,6 +5,9 @@
 #include "Runner.h"
 
 #include "FileUtil.h"
+#include "Process.h"
+
+#include <algorithm>
 
 #include <cerrno>
 #include <csignal>
@@ -12,14 +15,17 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sstream>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
 
 namespace rb {
 
 std::atomic<int> Runner::sStop(0);
-std::atomic<int> Runner::sChild(0);
+std::atomic<int> Runner::sChildren[Runner::kMaxChildren];
 
 namespace {
 
@@ -67,6 +73,52 @@ AddUnique(std::vector<std::string>* flags, const std::string& flag)
 			return;
 	}
 	flags->push_back(flag);
+}
+
+std::string
+ReplaceAll(std::string text, const std::string& from, const std::string& to)
+{
+	size_t pos = 0;
+	while ((pos = text.find(from, pos)) != std::string::npos) {
+		text.replace(pos, from.size(), to);
+		pos += to.size();
+	}
+	return text;
+}
+
+
+int64_t
+TimevalUs(const struct timeval& value)
+{
+	return static_cast<int64_t>(value.tv_sec) * 1000000 + value.tv_usec;
+}
+
+
+/** @brief fork + execve with stdout/stderr to @p rawFd, stdin /dev/null, cwd @p directory. */
+pid_t
+Spawn(const std::vector<std::string>& command, char* const* envp, int rawFd,
+	const std::string& directory)
+{
+	std::vector<char*> argv;
+	for (const std::string& arg : command)
+		argv.push_back(const_cast<char*>(arg.c_str()));
+	argv.push_back(nullptr);
+	pid_t child = fork();
+	if (child == 0) {
+		int nullFd = open("/dev/null", O_RDONLY);
+		if (nullFd >= 0)
+			dup2(nullFd, STDIN_FILENO);
+		dup2(rawFd, STDOUT_FILENO);
+		dup2(rawFd, STDERR_FILENO);
+		if (chdir(directory.c_str()) != 0)
+			_exit(126);
+		execve(argv[0], argv.data(), envp);
+		static const char kMessage[] = "renkubench: exec failed\n";
+		ssize_t ignored = write(STDERR_FILENO, kMessage, sizeof(kMessage) - 1);
+		(void)ignored;
+		_exit(127);
+	}
+	return child;
 }
 
 }	// namespace
@@ -127,9 +179,11 @@ void
 Runner::RequestStop()
 {
 	sStop = 1;
-	int child = sChild.load();
-	if (child > 0)
-		kill(child, SIGKILL);
+	for (int i = 0; i < kMaxChildren; i++) {
+		int child = sChildren[i].load();
+		if (child > 0)
+			kill(child, SIGKILL);
+	}
 }
 
 
@@ -137,6 +191,28 @@ bool
 Runner::StopRequested()
 {
 	return sStop.load() != 0;
+}
+
+
+void
+Runner::_TrackChild(int child)
+{
+	for (int i = 0; i < kMaxChildren; i++) {
+		int empty = 0;
+		if (sChildren[i].compare_exchange_strong(empty, child))
+			return;
+	}
+}
+
+
+void
+Runner::_ForgetChild(int child)
+{
+	for (int i = 0; i < kMaxChildren; i++) {
+		int expected = child;
+		if (sChildren[i].compare_exchange_strong(expected, 0))
+			return;
+	}
 }
 
 
@@ -154,9 +230,11 @@ Runner::ForeignTeams()
 	if (!fHaveForeign)
 		return found;
 	int32_t self = static_cast<int32_t>(getpid());
-	int32_t child = sChild.load();
 	for (const TeamEntry& team : fPlatform.Teams()) {
-		if (team.id == self || team.id == child)
+		bool own = team.id == self;
+		for (int i = 0; i < kMaxChildren && !own; i++)
+			own = team.id == sChildren[i].load();
+		if (own)
 			continue;
 		if (regexec(&fForeign, team.args.c_str(), 0, nullptr, 0) == 0)
 			found.push_back(team.args);
@@ -246,54 +324,104 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 		}
 		int64_t syslogBefore = _SyslogSize();
 		size_t blankerBefore = BlankerKills().size();
-		std::vector<char*> argv;
-		for (const std::string& arg : step.argv)
-			argv.push_back(const_cast<char*>(arg.c_str()));
-		argv.push_back(nullptr);
+		// Command lines of the copies (processes one after another, or parallel at once);
+		// {i} is the copy number.
+		int copies = std::max(1, std::max(step.processes, step.parallel));
+		std::vector<std::vector<std::string>> commands;
+		for (int i = 1; i <= copies; i++) {
+			std::vector<std::string> command;
+			for (const std::string& arg : step.argv)
+				command.push_back(ReplaceAll(arg, "{i}", std::to_string(i)));
+			commands.push_back(command);
+		}
+		std::vector<std::string> environment = EnvironmentWith(fOptions.childEnv);
+		std::vector<char*> envp;
+		for (std::string& variable : environment)
+			envp.push_back(&variable[0]);
+		envp.push_back(nullptr);
 		{
 			std::lock_guard<std::mutex> lock(fLock);
 			fTimedOut = false;
 			fDeadline = 0;
 		}
+		bool parallel = step.parallel > 1;
+		// Parallel copies write to their own files (merged after the timed window):
+		// appends from two teams at the same instant overwrite each other on Haiku.
+		std::vector<int> copyFds;
+		for (size_t i = 0; parallel && i < commands.size(); i++) {
+			copyFds.push_back(open((rawPath + ".copy" + std::to_string(i + 1)).c_str(),
+				O_WRONLY | O_CREAT | O_TRUNC, 0644));
+		}
+		struct rusage usageBefore, usageAfter;
+		getrusage(RUSAGE_CHILDREN, &usageBefore);
 
 		// Timed window: spawn, wait. Nothing else happens in this thread.
 		entry.startUs = fPlatform.Now();
-		pid_t child = fork();
-		if (child == 0) {
-			int nullFd = open("/dev/null", O_RDONLY);
-			if (nullFd >= 0)
-				dup2(nullFd, STDIN_FILENO);
-			dup2(rawFd, STDOUT_FILENO);
-			dup2(rawFd, STDERR_FILENO);
-			if (chdir(fOptions.tmpDir.c_str()) != 0)
-				_exit(126);
-			execv(argv[0], argv.data());
-			static const char kMessage[] = "renkubench: exec failed\n";
-			ssize_t ignored = write(STDERR_FILENO, kMessage, sizeof(kMessage) - 1);
-			(void)ignored;
-			_exit(127);
+		{
+			std::lock_guard<std::mutex> lock(fLock);
+			fDeadline = entry.startUs + static_cast<int64_t>(step.timeoutS) * 1000000;
 		}
-		int status = 0;
-		bool waited = false;
-		if (child > 0) {
-			sChild = child;
-			{
-				std::lock_guard<std::mutex> lock(fLock);
-				fDeadline = entry.startUs + static_cast<int64_t>(step.timeoutS) * 1000000;
-			}
-			if (StopRequested())
-				kill(child, SIGKILL);
+		bool spawnFailed = false;
+		bool waitFailed = false;
+		int firstExit = 0, firstSignal = 0;
+		std::vector<pid_t> running;
+		auto collect = [&](pid_t child) {
+			int status = 0;
+			bool waited;
 			while (!(waited = waitpid(child, &status, 0) == child) && errno == EINTR) {
 			}
+			_ForgetChild(child);
+			if (!waited) {
+				waitFailed = true;
+				return;
+			}
+			if (WIFEXITED(status) && WEXITSTATUS(status) != 0 && firstExit == 0)
+				firstExit = WEXITSTATUS(status);
+			if (WIFSIGNALED(status) && firstSignal == 0)
+				firstSignal = WTERMSIG(status);
+		};
+		for (size_t i = 0; i < commands.size() && !StopRequested(); i++) {
+			int outFd = parallel && copyFds[i] >= 0 ? copyFds[i] : rawFd;
+			pid_t child = Spawn(commands[i], envp.data(), outFd, fOptions.tmpDir);
+			if (child < 0) {
+				spawnFailed = true;
+				break;
+			}
+			_TrackChild(child);
+			if (StopRequested())
+				kill(child, SIGKILL);
+			if (parallel)
+				running.push_back(child);
+			else
+				collect(child);
 		}
+		for (pid_t child : running)
+			collect(child);
 		int64_t end = fPlatform.Now();
-		sChild = 0;
+		getrusage(RUSAGE_CHILDREN, &usageAfter);
 		{
 			std::lock_guard<std::mutex> lock(fLock);
 			fDeadline = 0;
 		}
+		// After the timed window: merge the copies' output in copy order.
+		for (size_t i = 0; i < copyFds.size(); i++) {
+			std::string copyPath = rawPath + ".copy" + std::to_string(i + 1);
+			std::string text;
+			if (copyFds[i] >= 0)
+				close(copyFds[i]);
+			ReadFile(copyPath, &text);
+			std::string header = "== copy " + std::to_string(i + 1) + "\n";
+			ssize_t ignored = write(rawFd, header.data(), header.size());
+			ignored = write(rawFd, text.data(), text.size());
+			(void)ignored;
+			unlink(copyPath.c_str());
+		}
 		close(rawFd);
 		entry.durationUs = end - entry.startUs;
+		entry.userUs = TimevalUs(usageAfter.ru_utime) - TimevalUs(usageBefore.ru_utime);
+		entry.sysUs = TimevalUs(usageAfter.ru_stime) - TimevalUs(usageBefore.ru_stime);
+		entry.exitCode = firstSignal != 0 ? -1 : firstExit;
+		entry.signal = firstSignal;
 
 		// After the timed window: status, crash, foreign and blanker checks.
 		bool timedOut;
@@ -301,13 +429,9 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 			std::lock_guard<std::mutex> lock(fLock);
 			timedOut = fTimedOut;
 		}
-		if (child < 0 || !waited) {
-			entry.note = child < 0 ? "fork failed" : "waitpid failed";
+		if (spawnFailed || waitFailed) {
+			entry.note = spawnFailed ? "fork failed" : "waitpid failed";
 			AddUnique(&entry.flags, "NO_DATA");
-		} else if (WIFEXITED(status)) {
-			entry.exitCode = WEXITSTATUS(status);
-		} else if (WIFSIGNALED(status)) {
-			entry.signal = WTERMSIG(status);
 		}
 		if (StopRequested()) {
 			entry.final = false;
@@ -440,11 +564,15 @@ Runner::_MonitorLoop()
 					+ " killed screen_blanker team " + std::to_string(team.id));
 			}
 		}
-		// Step timeout: kill the child's team.
+		// Step timeout: kill the children's teams.
 		bool timedOut = false;
-		int child = sChild.load();
-		if (child > 0 && deadline > 0 && fPlatform.Now() > deadline)
-			timedOut = fPlatform.KillTeam(child);
+		if (deadline > 0 && fPlatform.Now() > deadline) {
+			for (int i = 0; i < kMaxChildren; i++) {
+				int child = sChildren[i].load();
+				if (child > 0)
+					timedOut = fPlatform.KillTeam(child) || timedOut;
+			}
+		}
 
 		lock.lock();
 		for (const std::string& kill : kills)

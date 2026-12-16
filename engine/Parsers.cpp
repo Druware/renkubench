@@ -688,6 +688,7 @@ const ParserEntry kParsers[] = {
 	{"ipcbench", ParseIpcbench},
 	{"exact", ParseExact},
 	{"time", ParseTime},
+	{"wall", [](const std::string&) { return std::vector<Measurement>(); }},
 };
 
 }	// namespace
@@ -717,6 +718,14 @@ Parse(const std::string& name, const std::string& text)
 		}
 	}
 	return {};
+}
+
+
+std::vector<Measurement>
+WallMeasurements(int64_t durationUs, int64_t userUs, int64_t sysUs)
+{
+	return {{"wall_s", durationUs / 1e6, "s", "lower"}, {"user_s", userUs / 1e6, "s", "lower"},
+		{"sys_s", sysUs / 1e6, "s", "lower"}};
 }
 
 

@@ -17,10 +17,16 @@ namespace rb {
  * @return The child's exit status (0-255), or -1 if it could not be
  *         started, was killed by a signal or could not be waited for.
  *
+ * @param environment "NAME=value" overrides for the child's environment.
+ *
  * stderr is discarded. Not for timed steps: this is the detection helper,
  * used outside timed windows only.
  */
-int RunAndCapture(const std::vector<std::string>& argv, std::string* output);
+int RunAndCapture(const std::vector<std::string>& argv, std::string* output,
+	const std::vector<std::string>& environment = {});
+
+/** @brief This process's environment with @p overrides ("NAME=value") replacing or added. */
+std::vector<std::string> EnvironmentWith(const std::vector<std::string>& overrides);
 
 /** @brief Searches PATH for an executable @p name; returns its path or "". */
 std::string FindInPath(const std::string& name);

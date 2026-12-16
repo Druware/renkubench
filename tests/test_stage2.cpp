@@ -9,24 +9,29 @@
 #include "FileUtil.h"
 #include "KitInfo.h"
 #include "Lock.h"
+#include "Compare.h"
 #include "Manifest.h"
+#include "Ntp.h"
 #include "Parsers.h"
 #include "Plan.h"
 #include "Platform.h"
 #include "Results.h"
 #include "Run.h"
+#include "RunData.h"
 #include "Runner.h"
 #include "Settings.h"
 
 #include "TestCheck.h"
 
 #include <algorithm>
+#include <climits>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <sys/stat.h>
+#include <memory>
 #include <thread>
 #include <unistd.h>
 
@@ -438,6 +443,48 @@ public:
 
 	std::string SyslogPath() override { return syslog; }
 	std::string syslog = "/nonexistent/syslog";
+
+	// No real network in the tests: a scripted NTP server whose clock runs
+	// clockFactor times as fast as Now() (SPEC §6.2 tests).
+	bool network = false;
+	bool ntpAnswers = true;
+	double clockFactor = 1.0;
+	int ntpQueries = 0;
+
+	bool NetworkUp(std::string* reason) override
+	{
+		if (!network)
+			*reason = "test platform without network";
+		return network;
+	}
+
+	bool dnsHangs = false;
+
+	bool ResolveNtpServer(const std::string&, std::string* address, std::string* reason) override
+	{
+		if (dnsHangs) {
+			return rb::ResolveWithTimeout([](std::string*, std::string*) {
+				usleep(1000000);
+				return false;
+			}, 50000, address, reason);
+		}
+		*address = "192.0.2.123";
+		return true;
+	}
+
+	bool QueryNtp(const std::string&, rb::NtpPoint* point, std::string* reason) override
+	{
+		ntpQueries++;
+		if (!ntpAnswers) {
+			*reason = "no answer within 2 s";
+			return false;
+		}
+		int64_t now = Now();
+		point->localUs = now;
+		point->serverUs = 3900000000000000LL + static_cast<int64_t>((now - base) * clockFactor);
+		point->delayUs = 150;
+		return true;
+	}
 };
 
 
@@ -473,6 +520,28 @@ struct FakeKit {
 			"if [ ! -f \"$0.done\" ] || [ -n \"$ALWAYS\" ]; then touch \"$0.done\"; touch \"$1\"; fi\n"
 			"echo 'Time: 5 microseconds.'\n");
 		WriteScript(kit + "/slow", "touch \"$1\"; sleep 2; echo 'Time: 7 microseconds.'\n");
+		// Stage 4: three runs of an alpha-like row (min 10), a 1 s nap, a failing copy.
+		WriteScript(kit + "/counter",
+			"n=$(cat \"$0.count\" 2>/dev/null || echo 0); n=$((n+1)); echo $n > \"$0.count\"\n"
+			"case $n in 1) v=30;; 2) v=10;; *) v=20;; esac\n"
+			"echo \"overlay   Row A   $v.0 us/op\"\n");
+		WriteScript(kit + "/nap", "sleep 1; echo \"copy $1\"\n");
+		WriteScript(kit + "/failsome", "[ \"$1\" = 2 ] && exit 1; exit 0\n");
+		// Overlay proof stand-in: maps a name from the first LIBRARY_PATH directory if the
+		// file is there (as the runtime loader would), else from syslib/.
+		rb::MakeDirectories(root + "/syslib");
+		// Names no program loads: on Haiku LIBRARY_PATH also applies to /bin/sh running
+		// the fake probe, and a fake libroot.so there would stop it from starting.
+		rb::WriteFile(root + "/syslib/librbtesta.so", "liba-v1");
+		rb::WriteFile(root + "/syslib/librbtestb.so", "libb-v1");
+		WriteScript(kit + "/rb_libprobe",
+			"for n in \"$@\"; do echo \"load $n ok\"; done\n"
+			"d=${LIBRARY_PATH%%:*}\n"
+			"for n in \"$@\"; do\n"
+			"  if [ -z \"$IGNORE_LP\" ] && [ -n \"$d\" ] && [ -f \"$d/$n\" ]; then echo \"image $d/$n\";\n"
+			"  else echo \"image " + root + "/syslib/$n\"; fi\n"
+			"done\n"
+			"echo \"image /boot/system/runtime_loader\"\n");
 		rb::WriteFile(kit + "/kit.sha256",
 			"1111  forkbenchTest\n2222  rb_sentinel\n3333  syscall_time\n");
 
@@ -849,6 +918,322 @@ TestKernelManifestFile(const std::string& fixtures)
 }
 #endif
 
+
+
+// ---- stage 4: clock check, processes/parallel, capabilities, overlay ----
+
+std::string
+RunJson(RunFixture& fixture)
+{
+	std::string text;
+	rb::ReadFile(fixture.RunDir() + "/run.json", &text);
+	return text;
+}
+
+
+void
+TestRunClock()
+{
+	{
+		// NTP answers, clock rate right: ntp-checked, no CLOCK_* flag.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		fixture.platform.network = true;
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		std::string json = RunJson(fixture);
+		CHECK(json.find("\"status\":\"ntp-checked\"") != std::string::npos);
+		CHECK(json.find("\"skew\":false") != std::string::npos);
+		CHECK(fixture.platform.ntpQueries == 2);
+		std::vector<std::string> rows = fixture.Lines("results.jsonl");
+		CHECK(rows.size() == 7 && Count(rows, "CLOCK_") == 0);
+		std::string start;
+		CHECK(rb::ReadFile(fixture.RunDir() + "/state/ntp_start", &start)
+			&& start.compare(0, 11, "192.0.2.123") == 0);
+	}
+	{
+		// The server's clock runs 1 % faster: every row CLOCK_SKEW.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		fixture.platform.network = true;
+		fixture.platform.clockFactor = 1.01;
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		std::vector<std::string> rows = fixture.Lines("results.jsonl");
+		CHECK(Count(rows, "CLOCK_SKEW") == 7 && Count(rows, "CLOCK_UNCHECKED") == 0);
+		CHECK(RunJson(fixture).find("\"skew\":true") != std::string::npos);
+	}
+	{
+		// No network: skipped silently, CLOCK_UNCHECKED with the reason.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		CHECK(Count(fixture.Lines("results.jsonl"), "CLOCK_UNCHECKED") == 7);
+		CHECK(RunJson(fixture).find("\"reason\":\"no network: test platform without network\"")
+			!= std::string::npos);
+		CHECK(fixture.platform.ntpQueries == 0);
+	}
+	{
+		// ntp_server - disables the check.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		fixture.platform.network = true;
+		fixture.context.settings = rb::Settings::FromMap({{"machine_name", "test box"},
+			{"run_root", kit.root + "/root"}, {"lock", kit.root + "/bench.lock"},
+			{"ntp_server", "-"}});
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		CHECK(RunJson(fixture).find("disabled in the settings") != std::string::npos);
+		CHECK(fixture.platform.ntpQueries == 0);
+	}
+	{
+		// DNS does not answer: the run does not hang; unchecked with reason dns-timeout.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		fixture.platform.network = true;
+		fixture.platform.dnsHangs = true;
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		CHECK(RunJson(fixture).find("\"reason\":\"dns-timeout") != std::string::npos);
+		CHECK(fixture.platform.ntpQueries == 0);
+		CHECK(Count(fixture.Lines("results.jsonl"), "CLOCK_UNCHECKED") == 7);
+	}
+	{
+		// No answer: unchecked, reason recorded, no retry.
+		FakeKit kit;
+		RunFixture fixture(kit);
+		fixture.platform.network = true;
+		fixture.platform.ntpAnswers = false;
+		CHECK(fixture.Run(Request()) == rb::kExitOk);
+		CHECK(RunJson(fixture).find("no answer within 2 s") != std::string::npos);
+		CHECK(fixture.platform.ntpQueries == 1);
+		CHECK(Count(fixture.Lines("results.jsonl"), "CLOCK_UNCHECKED") == 7);
+	}
+}
+
+
+void
+TestRunProcessesParallel()
+{
+	FakeKit kit;
+	kit.suites.clear();
+	rb::SuiteSpec suite;
+	suite.name = "multi";
+	suite.version = 1;
+	rb::BenchSpec min3;
+	min3.id = "min3";
+	min3.parser = "alpha";
+	min3.processes = 3;
+	min3.tiers["quick"] = {1, "{kit}/counter"};
+	rb::BenchSpec par;
+	par.id = "par";
+	par.parser = "wall";
+	par.parallel = 0;	// ncpu (2 in the fixture's facts)
+	par.tiers["quick"] = {1, "{kit}/nap {i}"};
+	rb::BenchSpec parFail;
+	parFail.id = "parfail";
+	parFail.parser = "wall";
+	parFail.parallel = 2;
+	parFail.tiers["quick"] = {1, "{kit}/failsome {i}"};
+	suite.benches = {min3, par, parFail};
+	kit.suites.push_back(suite);
+	RunFixture fixture(kit);
+	CHECK(fixture.Run(Request({"multi"})) == rb::kExitOk);
+	std::string raw;
+	CHECK(rb::ReadFile(fixture.RunDir() + "/raw/004-min3-1.txt", &raw)
+		&& Count(std::vector<std::string>{raw}, "us/op") == 1 && raw.find("30.0") != std::string::npos
+		&& raw.find("10.0") != std::string::npos && raw.find("20.0") != std::string::npos);
+	std::vector<std::string> rows = fixture.Lines("results.jsonl");
+	CHECK(Count(rows, "\"metric\":\"overlay/Row_A\",\"value\":10,") == 1);	// min of 3 processes
+	bool copies = rb::ReadFile(fixture.RunDir() + "/raw/005-par-1.txt", &raw)
+		&& raw.find("copy 1") != std::string::npos && raw.find("copy 2") != std::string::npos;
+	CHECK(copies);
+	if (!copies)
+		fprintf(stderr, "  raw/005-par-1.txt: [%s]; ledger:\n%s\n", raw.c_str(),
+			[&]() { std::string l; rb::ReadFile(fixture.RunDir() + "/ledger.tsv", &l); return l; }().c_str());
+	double wall = -1;
+	for (const std::string& row : rows) {
+		size_t at = row.find("\"bench\":\"par\",\"metric\":\"wall_s\",\"value\":");
+		if (at != std::string::npos)
+			wall = atof(row.c_str() + row.find("\"value\":", at) + 8);
+	}
+	CHECK(wall >= 0.9 && wall < 1.9);	// two 1 s copies at once, not one after the other
+	CHECK(Count(rows, "\"bench\":\"par\",\"metric\":\"user_s\"") == 1
+		&& Count(rows, "\"bench\":\"par\",\"metric\":\"sys_s\"") == 1);
+	CHECK(Count(rows, "\"bench\":\"parfail\",\"metric\":\"no_data\"") == 1);	// a copy failed
+	std::vector<std::string> ledger = fixture.Lines("ledger.tsv");
+	CHECK(Count(ledger, "\tparfail\t") == 1 && Count(ledger, "\t1\t0\t-\t") >= 1);
+}
+
+
+void
+TestRunCapabilities()
+{
+	FakeKit kit;
+	kit.suites.clear();
+	rb::SuiteSpec gui;
+	gui.name = "gui";
+	gui.version = 1;
+	gui.requiredCaps = {"desktop"};
+	rb::BenchSpec window;
+	window.id = "window";
+	window.parser = "fork";
+	window.tiers["quick"] = {2, "{kit}/forkbenchTest 1"};
+	gui.benches = {window};
+	rb::SuiteSpec tools;
+	tools.name = "tools";
+	tools.version = 1;
+	rb::BenchSpec missing;
+	missing.id = "missing";
+	missing.parser = "fork";
+	missing.tiers["quick"] = {1, "nosuchprogram-rb -x"};
+	rb::BenchSpec zip;
+	zip.id = "zip";
+	zip.parser = "fork";
+	zip.requiredCaps = {"7z"};
+	zip.tiers["quick"] = {1, "7z b"};
+	rb::BenchSpec shell;
+	shell.id = "shell";
+	shell.parser = "fork";
+	shell.tiers["quick"] = {1, "sh -c echo_Time:_5_microseconds."};
+	tools.benches = {missing, zip, shell};
+	kit.suites = {gui, tools};
+	RunFixture fixture(kit);	// facts: no desktop, no 7z
+	CHECK(fixture.Run(Request({"gui", "tools"})) == rb::kExitOk);
+	std::vector<std::string> rows = fixture.Lines("results.jsonl");
+	CHECK(Count(rows, "SKIP:no-cap:desktop") == 2);
+	CHECK(Count(rows, "SKIP:no-cap:nosuchprogram-rb") == 1);
+	CHECK(Count(rows, "SKIP:no-cap:7z") == 1);
+	CHECK(Count(rows, "\"bench\":\"shell\"") == 1);	// sh found in PATH and run
+	std::vector<std::string> plan;
+	std::string text;
+	rb::ReadFile(fixture.RunDir() + "/state/plan.tsv", &text);
+	CHECK(text.find("idle\tgui") == std::string::npos);	// no sentinel/idle for a skipped suite
+	CHECK(text.find("idle\ttools") != std::string::npos);
+	CHECK(text.find("/sh -c") != std::string::npos);	// resolved to a full path
+}
+
+
+void
+TestRunOverlay()
+{
+	{
+		// A/A overlay: the overlay holds the same libraries as the system.
+		FakeKit kit;
+		std::string overlay = kit.root + "/overlay";
+		rb::MakeDirectories(overlay);
+		rb::WriteFile(overlay + "/librbtesta.so", "liba-v1");
+		rb::WriteFile(overlay + "/librbtestb.so", "libb-v1");
+		RunFixture fixture(kit);
+		rb::RunRequest request = Request();
+		request.campaign = "ov";
+		request.overlayDir = overlay;
+		request.order = "ABBA";
+		rb::RunRequest noCampaign = request;
+		noCampaign.campaign.clear();
+		noCampaign.side = "B";
+		CHECK(fixture.Run(noCampaign) == rb::kExitUsage);
+		FILE* out = fopen(fixture.outPath.c_str(), "w");
+		fixture.context.out = out;
+		fixture.context.err = out;
+		fixture.context.suites = kit.suites;
+		CHECK(rb::ExecuteOverlayCampaign(request, fixture.context) == rb::kExitOk);
+		fclose(out);
+		std::vector<std::string> names = rb::ListNames(fixture.runs);
+		CHECK(names.size() == 4);
+		std::vector<std::unique_ptr<rb::RunData>> runs;
+		std::vector<const rb::RunData*> a, b;
+		for (const std::string& name : names) {
+			std::unique_ptr<rb::RunData> run(new rb::RunData);
+			std::string error;
+			CHECK(rb::LoadRun(fixture.runs + "/" + name, rb::LoadOptions(), run.get(), &error));
+			CHECK(run->mode == "overlay" && run->identity.count("overlay:librbtesta.so") == 1);
+			std::string json;
+			rb::ReadFile(fixture.runs + "/" + name + "/run.json", &json);
+			CHECK(json.find("\"applied\":true") != std::string::npos);
+			if (json.find("\"applied\":true") == std::string::npos) {
+				std::string probe, log;
+				rb::ReadFile(fixture.runs + "/" + name + "/state/libprobe.txt", &probe);
+				fprintf(stderr, "  %s mode/overlay: %s\n  probe: [%s]\n", name.c_str(),
+					json.substr(json.find("\"mode\""), 300).c_str(), probe.c_str());
+			}
+			char real[PATH_MAX];	// the engine records resolved paths (/tmp is a link on Haiku)
+			std::string realOverlay = realpath(overlay.c_str(), real) != nullptr ? real : overlay;
+			if (run->side == "B")
+				CHECK(json.find(realOverlay + "/librbtestb.so") != std::string::npos);
+			else
+				CHECK(json.find("syslib/librbtestb.so") != std::string::npos);
+			(run->side == "A" ? a : b).push_back(run.get());
+			runs.push_back(std::move(run));
+		}
+		CHECK(a.size() == 2 && b.size() == 2 && a[0]->block + a[1]->block == 3);
+		rb::Comparison comparison = rb::Compare(a, b, rb::CompareOptions());
+		CHECK(comparison.identity == "NO_CHANGE" && comparison.discarded.empty());
+		CHECK(comparison.labels.count("IMPROVEMENT") == 0 && comparison.labels.count("REGRESSION") == 0);
+
+		// A candidate library in the overlay: the identity shows it.
+		rb::WriteFile(overlay + "/librbtestb.so", "libb-v2");
+		request.campaign = "ov2";
+		request.order = "AB";
+		out = fopen(fixture.outPath.c_str(), "w");
+		fixture.context.out = out;
+		fixture.context.err = out;
+		CHECK(rb::ExecuteOverlayCampaign(request, fixture.context) == rb::kExitOk);
+		fclose(out);
+		std::vector<std::unique_ptr<rb::RunData>> pair;
+		for (const std::string& name : rb::ListNames(fixture.runs)) {
+			std::unique_ptr<rb::RunData> run(new rb::RunData);
+			std::string error;
+			if (rb::LoadRun(fixture.runs + "/" + name, rb::LoadOptions(), run.get(), &error)
+				&& run->campaign == "ov2")
+				pair.push_back(std::move(run));
+		}
+		CHECK(pair.size() == 2);
+		if (pair.size() == 2) {
+			const rb::RunData* x = pair[0]->side == "A" ? pair[0].get() : pair[1].get();
+			const rb::RunData* y = pair[0]->side == "A" ? pair[1].get() : pair[0].get();
+			comparison = rb::Compare({x}, {y}, rb::CompareOptions());
+			CHECK(comparison.identity.empty() && comparison.changedFiles.size() == 1
+				&& comparison.changedFiles[0] == "overlay:librbtestb.so");
+		}
+	}
+	{
+		// The loader ignores LIBRARY_PATH: every B block is OVERLAY_NOT_APPLIED and discarded.
+		FakeKit kit;
+		std::string overlay = kit.root + "/overlay";
+		rb::MakeDirectories(overlay);
+		rb::WriteFile(overlay + "/librbtesta.so", "liba-v1");
+		setenv("IGNORE_LP", "1", 1);
+		RunFixture fixture(kit);
+		rb::RunRequest request = Request();
+		request.campaign = "bad";
+		request.overlayDir = overlay;
+		request.order = "AB";
+		FILE* out = fopen(fixture.outPath.c_str(), "w");
+		fixture.context.out = out;
+		fixture.context.err = out;
+		fixture.context.suites = kit.suites;
+		CHECK(rb::ExecuteOverlayCampaign(request, fixture.context) == rb::kExitOk);
+		fclose(out);
+		unsetenv("IGNORE_LP");
+		std::vector<std::unique_ptr<rb::RunData>> runs;
+		std::vector<const rb::RunData*> a, b;
+		for (const std::string& name : rb::ListNames(fixture.runs)) {
+			std::unique_ptr<rb::RunData> run(new rb::RunData);
+			std::string error;
+			CHECK(rb::LoadRun(fixture.runs + "/" + name, rb::LoadOptions(), run.get(), &error));
+			(run->side == "A" ? a : b).push_back(run.get());
+			runs.push_back(std::move(run));
+		}
+		CHECK(b.size() == 1 && std::find(b[0]->runFlags.begin(), b[0]->runFlags.end(),
+			"OVERLAY_NOT_APPLIED") != b[0]->runFlags.end());
+		CHECK(a.size() == 1 && a[0]->runFlags.end() == std::find(a[0]->runFlags.begin(),
+			a[0]->runFlags.end(), "OVERLAY_NOT_APPLIED"));
+		rb::Comparison comparison = rb::Compare(a, b, rb::CompareOptions());
+		CHECK(comparison.incomparable == "OVERLAY_NOT_APPLIED: no valid block on side B");
+		CHECK(comparison.discarded.size() == 1);
+		std::string log;
+		rb::ReadFile(fixture.runs + "/" + b[0]->id + "/log.txt", &log);
+		CHECK(log.find("OVERLAY_NOT_APPLIED: librbtesta.so came from") != std::string::npos);
+	}
+}
+
 }	// namespace
 
 
@@ -867,6 +1252,10 @@ RunStage2Tests(const std::string& fixtures)
 	TestRunContamination();
 	TestRunTimeoutCrash();
 	TestRunInterruptResume();
+	TestRunClock();
+	TestRunProcessesParallel();
+	TestRunCapabilities();
+	TestRunOverlay();
 #ifdef __HAIKU__
 	TestKernelManifestFile(fixtures);
 #endif

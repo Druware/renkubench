@@ -258,8 +258,8 @@ TestManifests(const std::string& fixtures, const std::vector<rb::SuiteSpec>& sui
 			CHECK(bench.processes == 3);
 	}
 	CHECK(gate);
-	CHECK(byName["kernel"]->runnable && !cpu.runnable && !draw.runnable
-		&& !byName["compile"]->runnable);
+	CHECK(byName["kernel"]->runnable && cpu.runnable && draw.runnable
+		&& byName["compile"]->runnable);
 	CHECK(byName["compile"]->ClassOf("user_s") == "info"
 		&& byName["compile"]->ClassOf("wall_s") == "verdict");
 
@@ -887,12 +887,43 @@ TestLegacyAcceptance(const std::string& fixtures, const std::vector<rb::SuiteSpe
 	CHECK(comparison.labels.count("IMPROVEMENT") == 0 && comparison.labels.count("REGRESSION") == 0);
 	rb::RemoveTree(calibDir);
 
-	// A renkubench run of the fixed kit against a harness run: kernel INCOMPARABLE.
+	// The importer fixes the harness's suite versions (not the current manifests).
+	CHECK(runs[0].suiteVersion["kernel"] == 1 && runs[0].suiteVersion["cpu"] == 1
+		&& runs[0].suiteVersion["draw"] == 1 && runs[0].suiteVersion["compile"] == 1);
+	CHECK(rb::HarnessSuiteVersion("compile") == 1 && rb::HarnessSuiteVersion("boot") == 0);
+	int compileVersion = 0;
+	for (const rb::SuiteSpec& suite : suites) {
+		if (suite.name == "compile")
+			compileVersion = suite.version;
+	}
+	CHECK(compileVersion == 2);
+
+	// A renkubench run of the fixed kit against a harness run: kernel INCOMPARABLE
+	// (suite_kit), cpu comparable as before, draw INCOMPARABLE (frontend), and
+	// compile INCOMPARABLE (suite_version: harness v1 vs manifest v2).
+	rb::RunData harness = runs[0];
 	rb::RunData current = runs[0];
 	current.schema = 2;
 	current.frontend = "cli";
 	current.suiteKit["kernel"] = "12481c217da3";
-	comparison = rb::Compare({&runs[0]}, {&current}, compareOptions);
+	for (const rb::SuiteSpec& suite : suites)
+		current.suiteVersion[suite.name] = suite.version;
+	for (rb::RunData* run : {&harness, &current}) {
+		for (int rep = 1; rep <= 3; rep++) {
+			rb::ResultRow row;
+			row.suite = "compile";
+			row.bench = "cc_sqlite";
+			row.metric = "wall_s";
+			row.better = "lower";
+			row.klass = "verdict";
+			row.hasValue = true;
+			row.value = 147 + rep;
+			row.rep = rep;
+			run->rows.push_back(row);
+		}
+	}
+	comparison = rb::Compare({&harness}, {&current}, compareOptions);
+	int checkedSuites = 0;
 	for (const rb::SuiteResult& suite : comparison.suites) {
 		if (suite.name == "kernel")
 			CHECK(suite.refusal == "INCOMPARABLE: suite_kit");
@@ -900,7 +931,11 @@ TestLegacyAcceptance(const std::string& fixtures, const std::vector<rb::SuiteSpe
 			CHECK(suite.refusal.compare(0, 12, "INCOMPARABLE") != 0);
 		if (suite.name == "draw")
 			CHECK(suite.refusal == "INCOMPARABLE: frontend");
+		if (suite.name == "compile")
+			CHECK(suite.refusal == "INCOMPARABLE: suite_version");
+		checkedSuites++;
 	}
+	CHECK(checkedSuites == 4);
 }
 
 
@@ -999,7 +1034,10 @@ TestCommands(const std::vector<rb::SuiteSpec>& suites)
 void
 TestDataOnlySuiteRefused(const std::vector<rb::SuiteSpec>& suites)
 {
-	// cpu/draw/compile manifests are data for compare until the engine runs them.
+	// A manifest with `runnable no` is data for compare only.
+	std::vector<rb::SuiteSpec> dataOnly = suites;
+	for (rb::SuiteSpec& suite : dataOnly)
+		suite.runnable = suite.name != "cpu";
 	std::string root = TempDir();
 	rb::MakeDirectories(root + "/kit");
 	rb::WriteFile(root + "/kit/kit.sha256", "1  rb_sentinel\n");
@@ -1009,7 +1047,7 @@ TestDataOnlySuiteRefused(const std::vector<rb::SuiteSpec>& suites)
 	context.settings = rb::Settings::FromMap({{"machine_name", "m"},
 		{"run_root", root + "/root"}, {"lock", root + "/bench.lock"}});
 	context.kitDir = root + "/kit";
-	context.suites = suites;
+	context.suites = dataOnly;
 	std::string outPath = root + "/out.txt";
 	FILE* out = fopen(outPath.c_str(), "w");
 	context.out = out;

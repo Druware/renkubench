@@ -46,6 +46,7 @@ struct RunnerOptions {
 	int64_t foreignWaitUs = 20000000;
 	int maxAttempts = 3;
 	int64_t monitorTickUs = 2000000;
+	std::vector<std::string> childEnv;	///< "NAME=value" overrides for children (overlay)
 };
 
 /** @brief Runs steps; one instance per run. */
@@ -105,8 +106,12 @@ private:
 	bool fTimedOut = false;			///< guarded by fLock
 	std::vector<std::string> fBlankerKills;	///< guarded by fLock
 
+	void _TrackChild(int child);
+	void _ForgetChild(int child);
+
+	static const int kMaxChildren = 256;
 	static std::atomic<int> sStop;
-	static std::atomic<int> sChild;
+	static std::atomic<int> sChildren[kMaxChildren];	///< running children, 0 = free slot
 };
 
 }	// namespace rb

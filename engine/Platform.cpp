@@ -4,6 +4,8 @@
  */
 #include "Platform.h"
 
+#include "Ntp.h"
+
 #include <csignal>
 #include <ctime>
 #include <sys/time.h>
@@ -74,6 +76,32 @@ std::string
 Platform::BootId()
 {
 	return "posix";
+}
+
+
+
+bool
+Platform::NetworkUp(std::string* reason)
+{
+	return rb::NetworkUp(reason);
+}
+
+
+bool
+Platform::ResolveNtpServer(const std::string& server, std::string* address,
+	std::string* reason)
+{
+	// getaddrinfo() can block much longer than SPEC §6.2's 2 s: bounded here.
+	return ResolveWithTimeout([server](std::string* resolved, std::string* why) {
+		return rb::ResolveNtpServer(server, resolved, why);
+	}, kDnsTimeoutUs, address, reason);
+}
+
+
+bool
+Platform::QueryNtp(const std::string& address, NtpPoint* point, std::string* reason)
+{
+	return rb::QueryNtp(address, *this, point, reason);
 }
 
 }	// namespace rb

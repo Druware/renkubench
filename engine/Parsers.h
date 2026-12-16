@@ -8,6 +8,7 @@
 #ifndef RENKUBENCH_PARSERS_H
 #define RENKUBENCH_PARSERS_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,14 @@ struct Measurement {
 	std::string unit;
 	std::string better;		///< "higher" or "lower"
 };
+
+/**
+ * @brief The "wall" parser: the engine's own measurement of a step (SPEC
+ *        §5.4.4: the engine times compile steps itself). wall_s from the step
+ *        duration (first spawn to last exit), user_s and sys_s from the
+ *        children's rusage. Parse("wall", text) returns nothing; the run calls this.
+ */
+std::vector<Measurement> WallMeasurements(int64_t durationUs, int64_t userUs, int64_t sysUs);
 
 /** @brief Names of all parsers, in registration order. */
 std::vector<std::string> ParserNames();

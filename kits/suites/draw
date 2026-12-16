@@ -1,9 +1,8 @@
 # draw suite (SPEC §5.4.3). Manifest format: engine/Manifest.h.
-# Data only until stage 4 (needs a desktop and the hidden-window rules of SPEC §2.5).
-# Bench ids follow the Pi shell harness.
+# Needs a desktop (app_server); without one every bench is SKIP:no-cap:desktop.
+# Bench ids follow the Pi shell harness. Run from the CLI (SPEC §2.5: GUI hides its window).
 name		draw
 version		1
-runnable	no
 requires	desktop
 kit_items	AlphaCompositeBenchmark AlphaCompositeExactTest Benchmark ipcbench
 

@@ -312,6 +312,7 @@ main(int argc, char** argv)
 	TestSettingsModel();
 	RunStage2Tests(fixtures);
 	RunStage3Tests(fixtures);
+	RunStage4Tests();
 #ifdef __HAIKU__
 	TestDriverSettings();
 	TestDetectSmoke();

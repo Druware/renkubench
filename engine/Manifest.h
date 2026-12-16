@@ -16,8 +16,12 @@
  *         parser     fork
  *         timeout_s  120
  *         gate       no        # yes: correctness gate (SPEC §5.4.3), not timed for verdicts
- *         processes  1         # k processes per rep, keep the min (SPEC §5.1); stage 4
- *         requires   7z        # capabilities this bench needs (optional); stage 4
+ *         processes  1         # k processes one after another per rep (SPEC §5.1);
+ *                              # their outputs go to one raw file, the parser keeps the min
+ *         parallel   1         # N copies at once per rep, or "ncpu" (SPEC §5.4.4); the
+ *                              # step lasts from the first spawn to the last exit; {i} in
+ *                              # the command is the copy number 1..N
+ *         requires   7z        # capabilities this bench needs: desktop, compiler, 7z
  *         quick { reps 3; command "{kit}/forkbenchTest 200 0" }
  *         full  { reps 3; command "{kit}/forkbenchTest 500 0" }
  *     }
@@ -52,6 +56,7 @@ struct BenchSpec {
 	int timeoutS = 300;
 	bool gate = false;
 	int processes = 1;
+	int parallel = 1;			///< 0 = one copy per CPU ("ncpu")
 	std::vector<std::string> requiredCaps;	///< bench "requires": capabilities
 	std::map<std::string, TierSpec> tiers;
 };
