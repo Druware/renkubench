@@ -42,3 +42,7 @@ renkubench detect          # machine facts and settings as key=value lines
 ```
 
 Settings live in `~/config/settings/RenkuBench/settings` (driver_settings format, SPEC §3.2).
+
+## License
+
+MIT, see `LICENSE`. The kit bundles third-party content under its own terms: Haiku test sources (MIT, per their headers), the SQLite amalgamation (public domain) and NetBSD-derived benchmark sources from the Haiku tree.

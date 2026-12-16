@@ -7,9 +7,12 @@ packager		"renkubench build scripts"
 vendor			"Druware"
 copyrights		{
 	"2026 Druware"
+	"2005 Axel Dörfler"
+	"2008-2009 Stephan Aßmus"
 }
 licenses		{
-	"renkubench-undecided"
+	"MIT"
+	"Public Domain"
 }
 provides		{
 	renkubench = @VERSION@-@REVISION@

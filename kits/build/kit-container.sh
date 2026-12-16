@@ -159,10 +159,8 @@ cp "$W/app-out/RenkuBench" "$P/apps/RenkuBench/RenkuBench"
 cp -r "$KIT" "$P/apps/RenkuBench/kit"
 cp "$W/build.log" "$P/apps/RenkuBench/kit/build.log"
 ln -s ../apps/RenkuBench/RenkuBench "$P/bin/renkubench"
-# package create requires the text of every license named in the package info. The license is
-# not decided yet; this placeholder states that until it is.
-mkdir -p "$P/data/licenses"
-echo "The license of renkubench has not been decided yet." > "$P/data/licenses/renkubench-undecided"
+# Licenses in PackageInfo.in: "MIT" (renkubench, the Haiku-authored test sources) and "Public
+# Domain" (SQLite amalgamation) are system licenses, so package create needs no bundled texts.
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@REVISION@/$REVISION/g" -e "s/@ARCH@/$ARCH/g" \
 	"$W/app/kits/package/PackageInfo.in" > "$W/PackageInfo"
 HPKG=$W/renkubench-$VERSION-$REVISION-$ARCH.hpkg
