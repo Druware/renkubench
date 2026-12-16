@@ -2,7 +2,7 @@
 
 A native Haiku/RenkuOS benchmark application for A/B evaluation of OS patches. The design is in `SPEC.md`, which is authoritative.
 
-Status: stage 2. The engine runs suites as timed child processes (plan, runner, monitor, lock, contamination and crash checks, throttle sentinel, run directory with `results.jsonl`, `run.json`, `log.txt`), with the `kernel` suite as the first manifest. Comparison, verdicts, reports and the GUI are not implemented yet.
+Status: stage 3. The engine runs suites as timed child processes (plan, runner, monitor, lock, contamination and crash checks, throttle sentinel, run directory with `results.jsonl`, `run.json`, `log.txt`); the `kernel` suite runs, the `cpu`, `draw` and `compile` manifests are data for comparison until the engine runs them. Comparison follows SPEC §8 (V1-V8, refusals, VM rules, fingerprints, identity), with A/A calibration, text and Markdown reports, campaigns, and read-only import of the Pi shell harness's results. The GUI is not implemented yet.
 
 ## Layout
 
@@ -14,7 +14,7 @@ Status: stage 2. The engine runs suites as timed child processes (plan, runner, 
 | `tests/` | Engine tests (`renkubench_tests`), no test framework |
 | `kits/build/` | Per-arch cross build scripts for the kit, the app and the hpkg (SPEC §4.2) |
 | `kits/src/` | Out-of-tree benchmark sources bundled in the kit |
-| `kits/suites/` | Suite manifests (driver_settings format, SPEC §5.1; format in `engine/Manifest.h`), installed next to the kit |
+| `kits/suites/` | Suite manifests (driver_settings format, SPEC §5.1; format in `engine/Manifest.h`), installed next to the kit; `runnable no` marks data-only manifests |
 | `kits/suite-items.txt` | Kit items per suite, for `suite_kit_id` at build time (SPEC §4.1); must match the manifests' `kit_items` |
 | `kits/package/` | Package info template and application resources |
 
@@ -42,7 +42,13 @@ renkubench --version
 renkubench detect          # machine facts and settings as key=value lines
 renkubench run --suites kernel --tier quick --label <label> [--quiet]
 renkubench run --resume <runid> [--quiet]    # continue an interrupted run, same boot only
+renkubench run ... --campaign <name> --side A|B   # A = base, B = candidate (SPEC §7)
+renkubench compare [--md] <run>... [--vs <run>...]  # one run: summary; sides A then B
+renkubench report <campaign> [--md]          # writes campaigns/<name>/report.md, compare.txt
+renkubench calibrate <x1> <y1> [<x2> <y2>...]  # A/A calibration (V8) from pairs of same-system runs
 ```
+
+Comparison rules, labels and their order are documented in `engine/Compare.h`, the command options in `engine/Commands.h`. `compare` and `calibrate` also read run directories of the Pi shell harness (schema 1, read-only); declare what the harness did not record with `--legacy-machine <name>` and `--legacy-env bare-metal|vm`.
 
 `run` needs `machine_name` in the settings file. Results go to `<run_root>/runs/<runid>/` (default run root `/boot/home/RenkuBench`); the layout is described in `engine/Run.h`. Exit status of `run`: 0 done, 1 error, 2 usage, 3 busy (lock held or foreign load at start, nothing run), 4 refused (settings, kit, suite or resume conditions), 5 interrupted (`DONE` says `ABORTED`).
 

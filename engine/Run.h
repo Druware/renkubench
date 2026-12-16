@@ -50,6 +50,8 @@ struct RunRequest {
 	std::string label;
 	bool quiet = false;
 	std::string resumeId;	///< non-empty: continue this run instead
+	std::string campaign;	///< SPEC §7.1; "" = no campaign
+	std::string side;		///< "A" (base) or "B" (candidate); required with a campaign
 };
 
 /** @brief Everything a run needs from its surroundings. */

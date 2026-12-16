@@ -1,0 +1,46 @@
+libroot_bench mode=quick
+memcpy size=16 gbps=1.896 ns_op=8.44
+memcpy size=256 gbps=7.725 ns_op=33.14
+memcpy size=4096 gbps=9.221 ns_op=444.21
+memcpy size=65536 gbps=3.747 ns_op=17490.23
+memcpy size=1048576 gbps=2.747 ns_op=381726.56
+memcpy size=16777216 gbps=2.473 ns_op=6784062.50
+memset size=16 gbps=1.668 ns_op=9.59
+memset size=256 gbps=10.710 ns_op=23.90
+memset size=4096 gbps=10.235 ns_op=400.21
+memset size=65536 gbps=3.550 ns_op=18459.96
+memset size=1048576 gbps=3.063 ns_op=342281.25
+memset size=16777216 gbps=3.007 ns_op=5578500.00
+memmove size=16 gbps=1.919 ns_op=8.34
+memmove size=256 gbps=10.011 ns_op=25.57
+memmove size=4096 gbps=13.647 ns_op=300.14
+memmove size=65536 gbps=10.217 ns_op=6414.55
+memmove size=1048576 gbps=2.834 ns_op=370031.25
+memmove size=16777216 gbps=0.812 ns_op=20653750.00
+strlen size=16 gbps=0.648 ns_op=24.68
+strlen size=256 gbps=3.050 ns_op=83.94
+strlen size=4096 gbps=4.631 ns_op=884.43
+strlen size=65536 gbps=4.644 ns_op=14110.84
+strlen size=1048576 gbps=3.902 ns_op=268750.00
+strlen size=16777216 gbps=4.021 ns_op=4172250.00
+strcmp size=16 gbps=0.564 ns_op=28.35
+strcmp size=256 gbps=1.354 ns_op=189.00
+strcmp size=4096 gbps=1.581 ns_op=2590.52
+strcmp size=65536 gbps=1.576 ns_op=41574.71
+strcmp size=1048576 gbps=1.536 ns_op=682656.25
+strcmp size=16777216 gbps=1.536 ns_op=10924375.00
+memchr size=16 gbps=0.543 ns_op=29.46
+memchr size=256 gbps=2.411 ns_op=106.17
+memchr size=4096 gbps=3.490 ns_op=1173.49
+memchr size=65536 gbps=3.500 ns_op=18726.56
+memchr size=1048576 gbps=3.152 ns_op=332648.44
+memchr size=16777216 gbps=3.316 ns_op=5059062.50
+malloc size=16 threads=1 mops=3.826 ns_op=261.39
+malloc size=16 threads=4 mops=14.860 ns_op=269.17
+malloc size=64 threads=1 mops=4.029 ns_op=248.19
+malloc size=64 threads=4 mops=15.382 ns_op=260.05
+malloc size=256 threads=1 mops=3.970 ns_op=251.91
+malloc size=256 threads=4 mops=13.356 ns_op=299.49
+malloc size=4096 threads=1 mops=0.540 ns_op=1851.20
+malloc size=4096 threads=4 mops=0.333 ns_op=12022.62
+realloc grow=256..262144 step=256 ns_op=594.24

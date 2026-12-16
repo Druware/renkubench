@@ -1,0 +1,6 @@
+subpixel anti-aliasing off, no clip: 0 of 50 cases differ
+subpixel anti-aliasing off, picture clip: 0 of 50 cases differ
+subpixel anti-aliasing on, no clip: 0 of 50 cases differ
+subpixel anti-aliasing on, picture clip: 0 of 50 cases differ
+hash 1fd37521
+PASS: 0 of 200 cases differ

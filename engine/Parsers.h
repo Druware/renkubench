@@ -21,6 +21,15 @@ struct Measurement {
 	std::string better;		///< "higher" or "lower"
 };
 
+/** @brief Names of all parsers, in registration order. */
+std::vector<std::string> ParserNames();
+
+/**
+ * @brief Row flags a parser derives from the output (parse.py: Benchmark's
+ *        "Test canceled early" -> CANCELED).
+ */
+std::vector<std::string> ParseFlags(const std::string& name, const std::string& text);
+
 /** @brief True if a parser named @p name exists. */
 bool HasParser(const std::string& name);
 
@@ -28,10 +37,18 @@ bool HasParser(const std::string& name);
  * @brief Runs parser @p name over @p text.
  * @return The measurements; empty if nothing parsed or the parser is unknown.
  *
- * Parsers: syscall_time ("X usecs/syscall"), syscallbench ("<what> time: N
+ * Kernel: syscall_time ("X usecs/syscall"), syscallbench ("<what> time: N
  * nanoseconds"), ctxbench ("<min|mean|max> latency: X"), fork ("Time: N
- * microseconds."), exec ("time: N microseconds"), sentinel (rb_sentinel's
- * "sentinel mbps=X ..." line).
+ * microseconds."), exec ("time: N microseconds"). Sentinels: sentinel
+ * (rb_sentinel's "sentinel mbps=X ..." line), openssl (`openssl speed`).
+ * cpu: libroot ("name key=value ..."), memspeed ("size = N bytes: X MB/s"
+ * under WRITE/READ headers; 32 KiB, 1 MiB and the largest size), 7z ("Avr:"
+ * and "Tot:" lines). draw: alpha ("<mode> <label> X us/op", minimum per row
+ * over concatenated runs), benchmark (lines/glyphs per second, average
+ * iteration time), ipcbench ("<label>: X us"), exact ("PASS|FAIL: N of M
+ * cases differ"). compile: time (bash `time`, default or TIMEFORMAT form).
+ * As in parse.py, a malformed number where parse.py's float() would raise
+ * makes the whole parse empty.
  */
 std::vector<Measurement> Parse(const std::string& name, const std::string& text);
 

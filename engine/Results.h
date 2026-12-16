@@ -28,6 +28,9 @@ struct RowContext {
 	std::string kit;
 	std::string frontend = "cli";
 	std::string tier;
+	std::string campaign;	///< "" = null
+	std::string side;		///< "" = null
+	int block = 0;			///< 0 = null
 };
 
 /** @brief One results.jsonl row: one metric of one rep. */
@@ -55,7 +58,7 @@ struct Row {
 /**
  * @brief The row as one JSON line (no trailing newline), schema 2.
  *
- * `campaign`, `side` and `block` are null until campaigns exist (SPEC §7).
+ * `campaign`, `side` and `block` are null for runs outside a campaign (SPEC §7).
  */
 std::string RowToJson(const RowContext& context, const Row& row);
 

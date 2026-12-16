@@ -1,0 +1,21 @@
+1024x768, 100 iterations
+overlay   FillRect alpha 255     3846.1 us/op
+overlay   FillRect alpha 128     3848.1 us/op
+overlay   DrawBitmap opaque      2942.3 us/op
+overlay   DrawBitmap mixed       4317.1 us/op
+overlay   DrawBitmap mixed +1   20563.4 us/op
+overlay   Tiled 6x6 alpha 128   26399.9 us/op
+overlay   Tiled 64x64 mixed     21153.8 us/op
+overlay   FillRect clear         2035.4 us/op
+overlay   FillRect clear +1      2040.0 us/op
+overlay   Strip bilinear         5480.0 us/op
+composite FillRect alpha 255      830.3 us/op
+composite FillRect alpha 128     5506.0 us/op
+composite DrawBitmap opaque      1676.0 us/op
+composite DrawBitmap mixed       3652.9 us/op
+composite DrawBitmap mixed +1    3690.8 us/op
+composite Tiled 6x6 alpha 128    8392.6 us/op
+composite Tiled 64x64 mixed      8265.0 us/op
+composite FillRect clear         2037.9 us/op
+composite FillRect clear +1      2040.8 us/op
+composite Strip bilinear        37454.4 us/op

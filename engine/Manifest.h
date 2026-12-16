@@ -9,10 +9,15 @@
  *     version     1
  *     requires    desktop                      # capabilities (optional)
  *     kit_items   syscall_time ctxbenchTest    # items hashed into suite_kit_id
- *     metric_class { max_latency_us info }      # default class: verdict
+ *     runnable    yes                          # no: data for compare only (not run yet)
+ *     metric_class { max_latency_us info }      # default class: verdict; names may be
+ *                                               # fnmatch(3) patterns, first match wins
  *     bench fork_0 {
  *         parser     fork
  *         timeout_s  120
+ *         gate       no        # yes: correctness gate (SPEC §5.4.3), not timed for verdicts
+ *         processes  1         # k processes per rep, keep the min (SPEC §5.1); stage 4
+ *         requires   7z        # capabilities this bench needs (optional); stage 4
  *         quick { reps 3; command "{kit}/forkbenchTest 200 0" }
  *         full  { reps 3; command "{kit}/forkbenchTest 500 0" }
  *     }
@@ -45,6 +50,9 @@ struct BenchSpec {
 	std::string id;
 	std::string parser;
 	int timeoutS = 300;
+	bool gate = false;
+	int processes = 1;
+	std::vector<std::string> requiredCaps;	///< bench "requires": capabilities
 	std::map<std::string, TierSpec> tiers;
 };
 
@@ -54,10 +62,12 @@ struct SuiteSpec {
 	int version = 0;
 	std::vector<std::string> requiredCaps;	///< manifest "requires": capabilities
 	std::vector<std::string> kitItems;
-	std::map<std::string, std::string> metricClass;
+	bool runnable = true;	///< false: manifest is data for compare only
+	/** metric pattern -> "verdict" or "info", in manifest order */
+	std::vector<std::pair<std::string, std::string>> metricClass;
 	std::vector<BenchSpec> benches;
 
-	/** @brief "verdict" unless the manifest says otherwise for @p metric. */
+	/** @brief Class of the first metric_class pattern matching @p metric, else "verdict". */
 	std::string ClassOf(const std::string& metric) const;
 };
 

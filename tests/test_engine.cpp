@@ -311,6 +311,7 @@ main(int argc, char** argv)
 	TestDeviceList();
 	TestSettingsModel();
 	RunStage2Tests(fixtures);
+	RunStage3Tests(fixtures);
 #ifdef __HAIKU__
 	TestDriverSettings();
 	TestDetectSmoke();

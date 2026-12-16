@@ -1,0 +1,1 @@
+Haiku node R1~beta6+development hrev60072+2748 Dec 14 2026 13:3 arm64 arm64 Haiku

@@ -18,4 +18,7 @@ void Check(bool ok, const char* expression, const char* file, int line);
 /** @brief Stage 2 tests (test_stage2.cpp); @p fixtures is the fixture directory. */
 void RunStage2Tests(const std::string& fixtures);
 
+/** @brief Stage 3 tests (test_stage3.cpp); @p fixtures is the fixture directory. */
+void RunStage3Tests(const std::string& fixtures);
+
 #endif	// RENKUBENCH_TEST_CHECK_H

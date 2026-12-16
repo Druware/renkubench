@@ -2,8 +2,10 @@
  * @file main.cpp
  * @brief renkubench command line front end (SPEC §2.2).
  *
- * Commands: `--version`, `detect`, `run`. No BApplication, no window.
+ * Commands: `--version`, `detect`, `run`, `compare`, `report`, `calibrate`.
+ * No BApplication, no window.
  */
+#include "Commands.h"
 #include "Detect.h"
 #include "FileUtil.h"
 #include "KeyValue.h"
@@ -33,15 +35,24 @@ PrintUsage(FILE* stream)
 		"\n"
 		"commands:\n"
 		"  detect      print detected machine facts and settings as key=value lines\n"
-		"  run --suites <s1,s2,...> --tier <smoke|quick|full> --label <label> [--quiet]\n"
+		"  run --suites <s1,s2,...> --tier <smoke|quick|full> --label <label>\n"
+		"      [--campaign <name> --side <A|B>] [--quiet]\n"
 		"              run benchmark suites; results in <run_root>/runs/<runid>/\n"
 		"  run --resume <runid> [--quiet]\n"
 		"              continue an interrupted run (same boot only)\n"
+		"  compare [--md] [--timekeeping] [--calib-dir D] [--legacy-machine N]\n"
+		"      [--legacy-env E] <run>... [--vs <run>...]\n"
+		"              compare runs (side A, then side B after --vs); one run: summary\n"
+		"  report <campaign> [--md] [--timekeeping] [--calib-dir D]\n"
+		"              compare a campaign's sides; writes report.md and compare.txt\n"
+		"  calibrate [--calib-dir D] [--legacy-machine N] [--legacy-env E] <x1> <y1> ...\n"
+		"              A/A calibration from pairs of runs of the same system\n"
 		"  --version   print the version\n"
 		"\n"
 		"run exit status: 0 done, 1 error, 2 usage, 3 busy (lock held or foreign\n"
 		"load, nothing run), 4 refused (settings, kit, suite or resume conditions),\n"
-		"5 interrupted (DONE = ABORTED)\n");
+		"5 interrupted (DONE = ABORTED). compare, report, calibrate: 0 ok, 1 error,\n"
+		"2 usage\n");
 }
 
 
@@ -95,6 +106,10 @@ Run(int argc, char** argv)
 			request.label = argv[++i];
 		else if (arg == "--resume" && hasValue)
 			request.resumeId = argv[++i];
+		else if (arg == "--campaign" && hasValue)
+			request.campaign = argv[++i];
+		else if (arg == "--side" && hasValue)
+			request.side = argv[++i];
 		else if (arg == "--quiet")
 			request.quiet = true;
 		else {
@@ -161,6 +176,19 @@ main(int argc, char** argv)
 	}
 	if (argc >= 2 && strcmp(argv[1], "run") == 0)
 		return Run(argc, argv);
+	if (argc >= 2 && (strcmp(argv[1], "compare") == 0 || strcmp(argv[1], "report") == 0
+			|| strcmp(argv[1], "calibrate") == 0)) {
+		rb::CommandContext context;
+		context.runRoot = rb::LoadSettings().Get("run_root");
+		if (!LoadSuites(rb::ApplicationDirectory() + "/suites", &context.suites))
+			return 1;
+		std::vector<std::string> args(argv + 2, argv + argc);
+		if (strcmp(argv[1], "compare") == 0)
+			return rb::CompareCommand(args, context);
+		if (strcmp(argv[1], "report") == 0)
+			return rb::ReportCommand(args, context);
+		return rb::CalibrateCommand(args, context);
+	}
 	PrintUsage(stderr);
 	return 2;
 }

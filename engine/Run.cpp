@@ -5,6 +5,7 @@
 #include "Run.h"
 
 #include "FileUtil.h"
+#include "Json.h"
 #include "KitInfo.h"
 #include "Lock.h"
 #include "Parsers.h"
@@ -122,6 +123,9 @@ struct RunState {
 	std::string dir;
 	std::string label;
 	std::string tier;
+	std::string campaign;
+	std::string side;
+	int block = 0;
 	std::vector<std::string> suiteNames;
 	std::vector<const SuiteSpec*> suites;
 	std::string kitSha256;
@@ -271,7 +275,9 @@ RunExecutor::Execute()
 		unlink((fState.dir + "/DONE").c_str());
 		if (!fState.resumed) {
 			std::string request = "suites=" + Join(fState.suiteNames, ",") + "\ntier="
-				+ fState.tier + "\nlabel=" + fState.label + "\nboot_id="
+				+ fState.tier + "\nlabel=" + fState.label + "\ncampaign=" + fState.campaign
+				+ "\nside=" + fState.side + "\nblock=" + std::to_string(fState.block)
+				+ "\nboot_id="
 				+ fPlatform.BootId() + "\nstart_us=" + std::to_string(fState.startUs)
 				+ "\nstart_real_us=" + std::to_string(fState.startRealUs) + "\n";
 			WriteFile(fState.dir + "/state/request", request);
@@ -303,6 +309,17 @@ RunExecutor::_Prepare()
 	fState.suiteNames = fRequest.suites;
 	fState.tier = fRequest.tier;
 	fState.label = SafeName(fRequest.label);
+	if (!fRequest.campaign.empty()) {
+		if (fRequest.side != "A" && fRequest.side != "B") {
+			_Error("--campaign needs --side A or --side B");
+			return kExitUsage;
+		}
+		fState.campaign = SafeName(fRequest.campaign);
+		fState.side = fRequest.side;
+	} else if (!fRequest.side.empty()) {
+		_Error("--side needs --campaign");
+		return kExitUsage;
+	}
 	fState.startUs = fPlatform.Now();
 	fState.startRealUs = fPlatform.RealTimeUs();
 	std::string runsDir = fContext.settings.Get("run_root") + "/runs";
@@ -315,6 +332,18 @@ RunExecutor::_Prepare()
 	fState.id = CompactUtc(fState.startRealUs) + "-" + sequence + "-"
 		+ SafeName(fContext.settings.Get("machine_name")) + "-" + fState.label;
 	fState.dir = runsDir + "/" + fState.id;
+	if (!fState.campaign.empty()) {
+		// Block = 1 + the earlier runs of this campaign and side (SPEC §7.1, §7.3).
+		fState.block = 1;
+		for (const std::string& name : ListNames(runsDir)) {
+			std::string text, error;
+			JsonValue json;
+			if (ReadFile(runsDir + "/" + name + "/run.json", &text)
+				&& ParseJson(text, &json, &error) && json.String("campaign") == fState.campaign
+				&& json.String("side") == fState.side)
+				fState.block++;
+		}
+	}
 	std::string error;
 	if (!_BuildPlan(&error)) {
 		_Error(error);
@@ -359,6 +388,9 @@ RunExecutor::_PrepareResume()
 	fState.suiteNames = Words(suites);
 	fState.tier = fields["tier"];
 	fState.label = fields["label"];
+	fState.campaign = fields["campaign"];
+	fState.side = fields["side"];
+	fState.block = atoi(fields["block"].c_str());
 	fState.startUs = strtoll(fields["start_us"].c_str(), nullptr, 10);
 	fState.startRealUs = strtoll(fields["start_real_us"].c_str(), nullptr, 10);
 
@@ -408,6 +440,11 @@ RunExecutor::_BuildPlan(std::string* error)
 			*error = "unknown suite '" + name + "'";
 			return false;
 		}
+		if (!found->runnable) {
+			*error = "suite '" + name + "' is not run yet (its manifest is data for compare "
+				"until the engine supports it)";
+			return false;
+		}
 		std::vector<std::string> missing;
 		std::string id = SuiteKitId(fState.kitSha256, found->kitItems, &missing);
 		fState.suiteKit[name] = id.empty() ? "incomplete" : id;
@@ -432,6 +469,9 @@ RunExecutor::_BuildPlan(std::string* error)
 	fState.rowContext.env = Fact(fContext, "env");
 	fState.rowContext.kit = fState.kitId;
 	fState.rowContext.tier = fState.tier;
+	fState.rowContext.campaign = fState.campaign;
+	fState.rowContext.side = fState.side;
+	fState.rowContext.block = fState.block;
 	fState.runFlags = Words(Fact(fContext, "env.flags"));
 	// The NTP clock check (SPEC §6.2) is not implemented yet.
 	fState.runFlags.push_back("CLOCK_UNCHECKED");
@@ -533,6 +573,8 @@ RunExecutor::_AddRows(const Step& step, const LedgerEntry& entry)
 	std::string text;
 	ReadFile(fState.dir + "/raw/" + entry.raw, &text);
 	std::vector<Measurement> measurements = Parse(step.parser, text);
+	for (const std::string& flag : ParseFlags(step.parser, text))
+		base.AddFlag(flag);
 	if (measurements.empty()) {
 		Row row = base;
 		row.metric = "no_data";
@@ -602,7 +644,9 @@ RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 		+ ",\n  \"kind\":\"run\",\n  \"label\":" + JsonString(fState.label)
 		+ ",\n  \"tier\":" + JsonString(fState.tier)
 		+ ",\n  \"frontend\":\"cli\",\n  \"app_version\":" + JsonString(fContext.appVersion)
-		+ ",\n  \"campaign\":null,\n  \"side\":null,\n  \"block\":null"
+		+ ",\n  \"campaign\":" + (fState.campaign.empty() ? "null" : JsonString(fState.campaign))
+		+ ",\n  \"side\":" + (fState.side.empty() ? "null" : JsonString(fState.side))
+		+ ",\n  \"block\":" + (fState.block == 0 ? "null" : std::to_string(fState.block))
 		+ ",\n  \"machine\":" + JsonString(settings.Get("machine_name"))
 		+ ",\n  \"arch\":" + JsonString(fState.rowContext.arch)
 		+ ",\n  \"env\":" + JsonString(fState.rowContext.env)
@@ -659,7 +703,9 @@ RunExecutor::_Log(const ThrottleSummary& throttle, Runner& runner, const std::st
 		log << suite->name << " v" << suite->version << " (suite_kit "
 			<< fState.suiteKit[suite->name] << ") ";
 	log << "\nlabel          " << fState.label << "\n"
-		<< "campaign       - (campaigns are not implemented yet)\n"
+		<< "campaign       " << (fState.campaign.empty() ? std::string("-")
+			: fState.campaign + " side " + fState.side + " block " + std::to_string(fState.block))
+			<< "\n"
 		<< "settle/warm-up " << (fState.tier == "full" ? "60 s settle, " : "")
 			<< (fState.tier == "smoke" ? "no warm-up" : "20 s warm-up") << ", "
 			<< Seconds(fContext.settleBetweenUs) << " s between timed steps\n"

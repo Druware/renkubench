@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fnmatch.h>
 
 namespace rb {
 
@@ -36,8 +37,11 @@ KnownTiers()
 std::string
 SuiteSpec::ClassOf(const std::string& metric) const
 {
-	auto found = metricClass.find(metric);
-	return found == metricClass.end() ? "verdict" : found->second;
+	for (const auto& entry : metricClass) {
+		if (fnmatch(entry.first.c_str(), metric.c_str(), 0) == 0)
+			return entry.second;
+	}
+	return "verdict";
 }
 
 
@@ -59,6 +63,12 @@ SuiteFromTree(const SettingsNode& root, SuiteSpec* suite, std::string* error)
 		suite->requiredCaps = node->values;
 	if (const SettingsNode* node = root.Find("kit_items"))
 		suite->kitItems = node->values;
+	std::string runnable = root.Value("runnable", "yes");
+	if (runnable != "yes" && runnable != "no") {
+		*error = suite->name + ": runnable must be yes or no";
+		return false;
+	}
+	suite->runnable = runnable == "yes";
 	if (const SettingsNode* node = root.Find("metric_class")) {
 		for (const SettingsNode& entry : node->children) {
 			std::string klass = entry.values.empty() ? "" : entry.values[0];
@@ -67,7 +77,7 @@ SuiteFromTree(const SettingsNode& root, SuiteSpec* suite, std::string* error)
 					+ " must be verdict or info";
 				return false;
 			}
-			suite->metricClass[entry.name] = klass;
+			suite->metricClass.emplace_back(entry.name, klass);
 		}
 	}
 
@@ -88,6 +98,15 @@ SuiteFromTree(const SettingsNode& root, SuiteSpec* suite, std::string* error)
 			*error = suite->name + "/" + bench.id + ": bad timeout_s";
 			return false;
 		}
+		std::string gate = node.Value("gate", "no");
+		bench.processes = ParsePositive(node.Value("processes", "1"));
+		if ((gate != "yes" && gate != "no") || bench.processes < 0) {
+			*error = suite->name + "/" + bench.id + ": gate must be yes or no, processes > 0";
+			return false;
+		}
+		bench.gate = gate == "yes";
+		if (const SettingsNode* needs = node.Find("requires"))
+			bench.requiredCaps = needs->values;
 		for (const SettingsNode& child : node.children) {
 			if (std::find(tiers.begin(), tiers.end(), child.name) == tiers.end())
 				continue;

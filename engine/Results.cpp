@@ -113,7 +113,7 @@ RowToJson(const RowContext& context, const Row& row)
 
 	return std::string("{\"schema\":2")
 		+ ",\"run\":" + JsonString(context.run)
-		+ ",\"campaign\":null"
+		+ ",\"campaign\":" + (context.campaign.empty() ? "null" : JsonString(context.campaign))
 		+ ",\"machine\":" + JsonString(context.machine)
 		+ ",\"arch\":" + JsonString(context.arch)
 		+ ",\"env\":" + JsonString(context.env)
@@ -129,7 +129,8 @@ RowToJson(const RowContext& context, const Row& row)
 		+ ",\"unit\":" + JsonString(row.unit)
 		+ ",\"better\":" + JsonString(row.better)
 		+ ",\"class\":" + JsonString(row.klass)
-		+ ",\"side\":null,\"block\":null"
+		+ ",\"side\":" + (context.side.empty() ? "null" : JsonString(context.side))
+		+ ",\"block\":" + (context.block == 0 ? "null" : std::to_string(context.block))
 		+ ",\"rep\":" + std::to_string(row.rep)
 		+ ",\"attempt\":" + std::to_string(row.attempt)
 		+ ",\"flags\":" + flags

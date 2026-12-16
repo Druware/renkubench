@@ -1,0 +1,33 @@
+# compile suite (SPEC §5.4.4). Manifest format: engine/Manifest.h.
+# Data only until stage 4: the engine will time these steps itself (wall_s) instead
+# of the shell harness's `time` wrapper, and cc_sqlite_par4 will run ncpu copies at
+# once. Bench ids follow the Pi shell harness.
+name		compile
+version		1
+runnable	no
+requires	compiler
+kit_items	compile_bench.sh sqlite3.c sqlite3.h
+
+# user/sys CPU time: recorded, info only (SPEC §6.1; untrusted under arm64-cputime-as-system).
+metric_class {
+	user_s		info
+	sys_s		info
+}
+
+bench compile_bench {
+	parser		time
+	timeout_s	1800
+	full	{ reps 3; command "sh {kit}/compile_bench.sh" }
+}
+
+bench cc_sqlite {
+	parser		time
+	timeout_s	1800
+	full	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3.o" }
+}
+
+bench cc_sqlite_par4 {
+	parser		time
+	timeout_s	3600
+	full	{ reps 3; command "gcc -O2 -c {kit}/sqlite3.c -o {tmp}/sqlite3_par.o" }
+}

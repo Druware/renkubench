@@ -1,0 +1,58 @@
+# cpu suite (SPEC §5.4.2). Manifest format: engine/Manifest.h.
+# Data only until stage 4: the engine does not run this suite yet; compare uses
+# the classes, bench ids and kit_items. Bench ids follow the Pi shell harness.
+name		cpu
+version		1
+runnable	no
+kit_items	libroot_bench memspeed_wall
+
+# libroot rows whose A/A spread is > 10 % are info (SPEC §5.4.2): 4-thread malloc,
+# realloc_grow_ns, memset_64KiB, memmove_1MiB.
+metric_class {
+	malloc_*_t4_*		info
+	realloc_grow_ns		info
+	memset_64KiB_*		info
+	memmove_1MiB_*		info
+}
+
+bench libroot_quick {
+	parser		libroot
+	timeout_s	600
+	smoke	{ reps 1; command "{kit}/libroot_bench --quick" }
+	quick	{ reps 3; command "{kit}/libroot_bench --quick" }
+}
+
+bench libroot_full {
+	parser		libroot
+	timeout_s	900
+	full	{ reps 3; command "{kit}/libroot_bench" }
+}
+
+bench memspeed_8M {
+	parser		memspeed
+	timeout_s	300
+	smoke	{ reps 1; command "{kit}/memspeed_wall 8" }
+	quick	{ reps 3; command "{kit}/memspeed_wall 8" }
+}
+
+bench memspeed_64M {
+	parser		memspeed
+	timeout_s	300
+	full	{ reps 3; command "{kit}/memspeed_wall 64" }
+}
+
+bench 7z_mt1 {
+	parser		7z
+	timeout_s	600
+	requires	7z
+	quick	{ reps 3; command "7z b 1 -mmt1 -md22" }
+	full	{ reps 3; command "7z b 3 -mmt1 -md22" }
+}
+
+bench 7z_mt4 {
+	parser		7z
+	timeout_s	600
+	requires	7z
+	quick	{ reps 3; command "7z b 1 -mmt4 -md22" }
+	full	{ reps 3; command "7z b 3 -mmt4 -md22" }
+}

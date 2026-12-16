@@ -1,0 +1,4 @@
+Drawing mode: B_OP_ALPHA
+Glyphs per DrawString() call: 60
+Glyphs per second: 609597.031
+Average time between iterations: 0.0017 seconds.

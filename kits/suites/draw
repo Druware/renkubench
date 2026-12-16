@@ -1,0 +1,86 @@
+# draw suite (SPEC §5.4.3). Manifest format: engine/Manifest.h.
+# Data only until stage 4 (needs a desktop and the hidden-window rules of SPEC §2.5).
+# Bench ids follow the Pi shell harness.
+name		draw
+version		1
+runnable	no
+requires	desktop
+kit_items	AlphaCompositeBenchmark AlphaCompositeExactTest Benchmark ipcbench
+
+metric_class {
+	avg_iteration_ms					info
+	plain_BBitmap_400x300_create/delete	info
+	PushState+PopState					info
+	pass								info
+	cases_differ						info
+}
+
+bench alpha_min3 {
+	parser		alpha
+	timeout_s	300
+	processes	3
+	smoke	{ reps 1; command "{kit}/AlphaCompositeBenchmark 1024 768 10" }
+	quick	{ reps 3; command "{kit}/AlphaCompositeBenchmark 1024 768 50" }
+	full	{ reps 5; command "{kit}/AlphaCompositeBenchmark 1024 768 50" }
+}
+
+bench bm_hlines_copy {
+	parser		benchmark
+	timeout_s	300
+	full	{ reps 3; command "{kit}/Benchmark HorizontalLines B_OP_COPY" }
+}
+
+bench bm_vlines_copy {
+	parser		benchmark
+	timeout_s	300
+	full	{ reps 3; command "{kit}/Benchmark VerticalLines B_OP_COPY" }
+}
+
+bench bm_randomlines_copy {
+	parser		benchmark
+	timeout_s	300
+	quick	{ reps 3; command "{kit}/Benchmark RandomLines B_OP_COPY" }
+	full	{ reps 3; command "{kit}/Benchmark RandomLines B_OP_COPY" }
+}
+
+bench bm_randomlines_alpha {
+	parser		benchmark
+	timeout_s	300
+	full	{ reps 3; command "{kit}/Benchmark RandomLines B_OP_ALPHA" }
+}
+
+bench bm_strings_copy {
+	parser		benchmark
+	timeout_s	300
+	full	{ reps 3; command "{kit}/Benchmark Strings B_OP_COPY" }
+}
+
+bench bm_strings_alpha {
+	parser		benchmark
+	timeout_s	300
+	quick	{ reps 3; command "{kit}/Benchmark Strings B_OP_ALPHA" }
+	full	{ reps 3; command "{kit}/Benchmark Strings B_OP_ALPHA" }
+}
+
+bench bm_strings_copy_clip {
+	parser		benchmark
+	timeout_s	300
+	full	{ reps 3; command "{kit}/Benchmark Strings B_OP_COPY --clipping" }
+}
+
+bench ipcbench {
+	parser		ipcbench
+	timeout_s	120
+	smoke	{ reps 1; command "{kit}/ipcbench" }
+	quick	{ reps 3; command "{kit}/ipcbench" }
+	full	{ reps 5; command "{kit}/ipcbench" }
+}
+
+bench exact_test {
+	parser		exact
+	timeout_s	300
+	gate		yes
+	smoke	{ reps 1; command "{kit}/AlphaCompositeExactTest" }
+	quick	{ reps 1; command "{kit}/AlphaCompositeExactTest" }
+	full	{ reps 1; command "{kit}/AlphaCompositeExactTest" }
+}

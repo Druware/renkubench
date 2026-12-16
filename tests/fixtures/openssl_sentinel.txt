@@ -1,0 +1,10 @@
+You have chosen to measure elapsed time instead of user CPU time.
+Doing sha256 ops for 3s on 16384 size blocks: 22652 sha256 ops in 3.00s
+version: 3.5.9
+built on: Sat Oct 31 01:24:48 2026 UTC
+options: bn(64,32)
+compiler: cc -fPIC -DL_ENDIAN -include ./os-dep/haiku.h -D_REENTRANT -Wall -O2 -g -DOPENSSL_PIC -DOPENSSL_BUILDING_OPENSSL -DZLIB -DZSTD -DNDEBUG
+CPUINFO: N/A
+The 'numbers' are in 1000s of bytes per second processed.
+type          16384 bytes
+sha256          123704.72k

@@ -1,0 +1,18 @@
+
+7-Zip [64] 17.05 : Copyright (c) 1999-2021 Igor Pavlov : 2017-08-28
+p7zip Version 17.05 (locale=POSIX,Utf16=off,HugeFiles=on,64 bits,4 CPUs LE)
+
+LE
+CPU Freq: - - - - - - - - 2048000000
+
+RAM size:    2985 MB,  # CPU hardware threads:   4
+RAM usage:    126 MB,  # Benchmark threads:      4
+
+                       Compressing  |                  Decompressing
+Dict     Speed Usage    R/U Rating  |      Speed Usage    R/U Rating
+         KiB/s     %   MIPS   MIPS  |      KiB/s     %   MIPS   MIPS
+
+22:       4266     0 115076109   4151  |      87230     0 224895682   7442
+----------------------------------  | ------------------------------
+Avr:               0 115076109   4151  |                0 224895682   7442
+Tot:               0 169985895   5796

@@ -1,0 +1,4 @@
+Kernel name: kernel_arm64 built on: Dec 16 2026 01:40:36 version 0xa01
+4 Arm Cortex-A72 · ARMv8.0-A, revision 410fd083
+
+3847081984 bytes free      (used/max  289595392 / 4136677376)

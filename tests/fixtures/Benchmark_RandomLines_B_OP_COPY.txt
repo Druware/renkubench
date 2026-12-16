@@ -1,0 +1,5 @@
+Drawing mode: B_OP_COPY
+Lines per iteration: 100
+Total lines rendered: 150000
+Lines per second: 6714.786
+Average time between iterations: 0.0025 seconds.

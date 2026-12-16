@@ -1,0 +1,5 @@
+Clipping rects: 16
+Drawing mode: B_OP_COPY
+Glyphs per DrawString() call: 60
+Glyphs per second: 231150.150
+Average time between iterations: 0.0021 seconds.

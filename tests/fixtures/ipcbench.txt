@@ -1,0 +1,13 @@
+BMessageRunner create+delete: 74.6 us
+BMessageRunner::GetInfo: 32.9 us
+FillRect x N then one Sync: 3.59 us per FillRect
+FillRect+Sync: 26.5 us
+Sync alone: 16.4 us
+BView::Transform (getCTM): 0.0 us
+GetClippingRegion (clipBounds): 18.7 us
+PushState+PopState: 0.10 us
+offscreen BBitmap+BView create/delete 400x300: 400.5 us
+plain BBitmap 400x300 create/delete: 34.3 us
+BRoster::IsRunning: 43.1 us
+be_app->GetAppInfo (WTFLogAlways cost part 1): 34.7 us
+BMessenger(signature) lookup (BeDC, absent): 92.6 us
