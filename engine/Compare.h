@@ -100,6 +100,11 @@ struct CompareOptions {
 	const std::vector<SuiteSpec>* suites = nullptr;	///< for gates (bench `gate yes`)
 	std::string calibDir;		///< "" = no calibration available
 	bool timekeeping = false;	///< the patch changes timekeeping (SPEC §6.2 a)
+	/**
+	 * File names the patch may change (SPEC §7.4, campaign `expect`); when given, a
+	 * changed identity file outside the list makes the comparison CONFOUNDED.
+	 */
+	std::vector<std::string> expectChanged;
 	/** Machines with at least one NTP-checked run anywhere (SPEC §6.2 b). */
 	std::set<std::string> checkedMachines;
 };

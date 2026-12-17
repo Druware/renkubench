@@ -20,6 +20,7 @@
 #ifndef RENKUBENCH_RUN_H
 #define RENKUBENCH_RUN_H
 
+#include "Campaign.h"
 #include "KeyValue.h"
 #include "Manifest.h"
 #include "Plan.h"
@@ -53,7 +54,9 @@ struct RunRequest {
 	std::string campaign;	///< SPEC §7.1; "" = no campaign
 	std::string side;		///< "A" (base) or "B" (candidate); required with a campaign
 	std::string overlayDir;	///< SPEC §7.2: candidate libraries for side B's children
-	std::string order;		///< overlay campaign block order, default "ABBAAB"
+	std::string order;		///< campaign order when it is created, default "ABBAAB"
+	std::vector<std::string> expect;	///< new campaign: files the patch may change (§7.4)
+	bool calibration = false;			///< new campaign: A/A calibration campaign (§8.3)
 };
 
 /** @brief Everything a run needs from its surroundings. */
@@ -67,6 +70,7 @@ struct RunContext {
 	RunnerOptions runnerTuning;				///< timing constants (dirs and regex are set by the run)
 	PlanOptions planTuning;					///< settle, warm-up and sentinel lengths
 	int64_t settleBetweenUs = 2000000;		///< pause after each timed step (SPEC §6.5)
+	SettingsParser parseSettings;			///< reads campaign files (libroot on Haiku)
 	FILE* out = stdout;
 	FILE* err = stderr;
 };

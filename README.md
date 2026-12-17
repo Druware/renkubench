@@ -2,7 +2,7 @@
 
 A native Haiku/RenkuOS benchmark application for A/B evaluation of OS patches. The design is in `SPEC.md`, which is authoritative.
 
-Status: stage 4. The engine runs the `kernel`, `cpu`, `draw` and `compile` suites as timed child processes (plan, runner, monitor, lock, contamination and crash checks, throttle sentinel, NTP clock check, capabilities with `SKIP:no-cap:*` rows, min-of-k processes, parallel copies, engine-timed compile steps), in image mode (one run per boot) or overlay mode (candidate libraries via `LIBRARY_PATH`, blocks A B B A A B in one session, with a mapped-image proof). Comparison follows SPEC §8 (V1-V8, refusals, VM rules, fingerprints, identity), with A/A calibration, text and Markdown reports, campaigns, and read-only import of the Pi shell harness's results. The GUI, the boot and browser suites and the run history are not implemented yet.
+Status: stage 5. The engine runs the `kernel`, `cpu`, `draw` and `compile` suites as timed child processes (plan, runner, monitor, lock, contamination and crash checks, throttle sentinel, NTP clock check, capabilities with `SKIP:no-cap:*` rows, min-of-k processes, parallel copies, engine-timed compile steps), in image mode (one run per boot) or overlay mode (candidate libraries via `LIBRARY_PATH`, blocks A B B A A B in one session, with a mapped-image proof). Comparison follows SPEC §8 (V1-V8, refusals, VM rules, fingerprints, identity), with A/A calibration, text and Markdown reports, campaigns, and read-only import of the Pi shell harness's results. Campaigns are recorded in `<run_root>/campaigns/<name>.campaign` (mode, tier and suites fixed, the A B B A A B plan, identity status per run), every run is added to `<run_root>/history.jsonl`, and the boot suite measures the session start from inside via a marked UserBootscript line. The GUI and the browser suite are not implemented yet.
 
 ## Layout
 
@@ -48,7 +48,15 @@ renkubench run ... --campaign <name> --overlay-dir <dir> [--order ABBAAB]
 renkubench compare [--md] <run>... [--vs <run>...]  # one run: summary; sides A then B
 renkubench report <campaign> [--md]          # writes campaigns/<name>/report.md, compare.txt
 renkubench calibrate <x1> <y1> [<x2> <y2>...]  # A/A calibration (V8) from pairs of same-system runs
+renkubench calibrate --campaign <name>       # ... from the A/B block pairs of a calibration campaign
+renkubench campaign [<name> [--next]]        # list or show campaigns, what to run next
+renkubench campaign <name> --create --tier quick --suites kernel [--expect kernel_arm64] [--calibration]
+renkubench history [--metric <glob>]         # medians over time (history.jsonl)
+renkubench import-legacy --legacy-machine <name> <dir>   # shell-harness runs into history (read-only)
+renkubench boot-stamp [--install | --remove] # boot suite: the marked UserBootscript line
 ```
+
+`--expect <file,...>` (on the campaign's first run or `--create`) lists the identity files the patch may change; a run or comparison that shows other changed files is `CONFOUNDED`. With `boot-stamp --install`, every boot runs the kit helper `rb_stamp`, and the first run in each boot records `session_stamp_s` (SPEC §5.4.5); `boot-stamp --remove` deletes only renkubench's marked line.
 
 Comparison rules, labels and their order are documented in `engine/Compare.h`, the command options in `engine/Commands.h`. `compare` and `calibrate` also read run directories of the Pi shell harness (schema 1, read-only); declare what the harness did not record with `--legacy-machine <name>` and `--legacy-env bare-metal|vm`.
 

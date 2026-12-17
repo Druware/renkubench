@@ -5,6 +5,7 @@
  * Commands: `--version`, `detect`, `run`, `compare`, `report`, `calibrate`.
  * No BApplication, no window.
  */
+#include "Boot.h"
 #include "Commands.h"
 #include "Detect.h"
 #include "FileUtil.h"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 
@@ -42,6 +44,7 @@ PrintUsage(FILE* stream)
 		"      [--order ABBAAB] [--quiet]\n"
 		"              overlay A/B in one session: side B's children load the libraries\n"
 		"              in <dir> through LIBRARY_PATH; one run per block\n"
+		"      [--expect <file,...>] [--calibration] [--order ABBAAB]\n"
 		"  run --resume <runid> [--quiet]\n"
 		"              continue an interrupted run (same boot only)\n"
 		"  compare [--md] [--timekeeping] [--calib-dir D] [--legacy-machine N]\n"
@@ -50,7 +53,17 @@ PrintUsage(FILE* stream)
 		"  report <campaign> [--md] [--timekeeping] [--calib-dir D]\n"
 		"              compare a campaign's sides; writes report.md and compare.txt\n"
 		"  calibrate [--calib-dir D] [--legacy-machine N] [--legacy-env E] <x1> <y1> ...\n"
+		"  calibrate --campaign <name>\n"
 		"              A/A calibration from pairs of runs of the same system\n"
+		"  campaign [<name> [--next | --create --tier T --suites S [--mode M] [--order O]\n"
+		"      [--expect F] [--calibration]]]\n"
+		"              list, show or create campaigns; --next: what to run next\n"
+		"  history [--metric <glob>] [--machine <name>]\n"
+		"              medians over time (history.jsonl)\n"
+		"  import-legacy [--legacy-machine N] [--legacy-env E] <dir>...\n"
+		"              add shell-harness runs to history.jsonl (read-only)\n"
+		"  boot-stamp [--install | --remove]\n"
+		"              boot stamp line in UserBootscript (boot suite)\n"
 		"  --version   print the version\n"
 		"\n"
 		"run exit status: 0 done, 1 error, 2 usage, 3 busy (lock held or foreign\n"
@@ -90,6 +103,58 @@ LoadSuites(const std::string& directory, std::vector<rb::SuiteSpec>* suites)
 }
 
 
+/**
+ * @brief `boot-stamp [--install | --remove]` (SPEC §5.4.5): manages renkubench's one
+ *        marked line in ~/config/settings/boot/UserBootscript; without an option,
+ *        shows the current state.
+ */
+int
+BootStamp(int argc, char** argv)
+{
+	std::string option = argc > 2 ? argv[2] : "";
+	if (argc > 3 || (!option.empty() && option != "--install" && option != "--remove")) {
+		PrintUsage(stderr);
+		return 2;
+	}
+	std::string settingsDir = rb::UserSettingsDirectory();
+	if (settingsDir.empty()) {
+		fprintf(stderr, "renkubench: no user settings directory\n");
+		return 1;
+	}
+	std::string script = settingsDir + "/boot/UserBootscript";
+	std::string runRoot = rb::LoadSettings().Get("run_root");
+	std::string kitDir = rb::ApplicationDirectory() + "/kit";
+	std::string message;
+	if (option == "--install") {
+		if (!rb::IsExecutableFile(kitDir + "/rb_stamp")) {
+			fprintf(stderr, "renkubench: %s/rb_stamp is missing\n", kitDir.c_str());
+			return 1;
+		}
+		if (!rb::MakeDirectories(runRoot + "/boot")) {
+			fprintf(stderr, "renkubench: cannot create %s/boot\n", runRoot.c_str());
+			return 1;
+		}
+		bool ok = rb::InstallStampLine(script, rb::StampLine(kitDir, rb::StampPath(runRoot)),
+			&message);
+		printf("%s\n", message.c_str());
+		return ok ? 0 : 1;
+	}
+	if (option == "--remove") {
+		bool ok = rb::RemoveStampLine(script, &message);
+		printf("%s\n", message.c_str());
+		return ok ? 0 : 1;
+	}
+	std::vector<std::string> lines = rb::StampLines(script);
+	printf("%s: %zu boot stamp line(s)\n", script.c_str(), lines.size());
+	for (const std::string& line : lines)
+		printf("  %s\n", line.c_str());
+	std::string stamp;
+	printf("stamp file %s: %s\n", rb::StampPath(runRoot).c_str(),
+		rb::ReadFile(rb::StampPath(runRoot), &stamp) ? stamp.c_str() : "none\n");
+	return 0;
+}
+
+
 int
 Run(int argc, char** argv)
 {
@@ -118,6 +183,15 @@ Run(int argc, char** argv)
 			request.overlayDir = argv[++i];
 		else if (arg == "--order" && hasValue)
 			request.order = argv[++i];
+		else if (arg == "--expect" && hasValue) {
+			std::string list = argv[++i];
+			std::replace(list.begin(), list.end(), ',', ' ');
+			std::istringstream names(list);
+			std::string name;
+			while (names >> name)
+				request.expect.push_back(name);
+		} else if (arg == "--calibration")
+			request.calibration = true;
 		else if (arg == "--quiet")
 			request.quiet = true;
 		else {
@@ -143,6 +217,7 @@ Run(int argc, char** argv)
 	}
 	context.kitDir = appDir + "/kit";
 	context.appVersion = RB_VERSION;
+	context.parseSettings = rb::ParseDriverSettingsTree;
 	if (!LoadSuites(appDir + "/suites", &context.suites))
 		return rb::kExitRefused;
 	// Detection runs child processes (listdev, screenmode): before any timed step.
@@ -186,18 +261,32 @@ main(int argc, char** argv)
 	}
 	if (argc >= 2 && strcmp(argv[1], "run") == 0)
 		return Run(argc, argv);
-	if (argc >= 2 && (strcmp(argv[1], "compare") == 0 || strcmp(argv[1], "report") == 0
-			|| strcmp(argv[1], "calibrate") == 0)) {
+	if (argc >= 2 && strcmp(argv[1], "boot-stamp") == 0)
+		return BootStamp(argc, argv);
+	const char* commands[] = {"compare", "report", "calibrate", "campaign", "history",
+		"import-legacy"};
+	for (const char* command : commands) {
+		if (argc < 2 || strcmp(argv[1], command) != 0)
+			continue;
+		rb::Settings settings = rb::LoadSettings();
 		rb::CommandContext context;
-		context.runRoot = rb::LoadSettings().Get("run_root");
+		context.runRoot = settings.Get("run_root");
+		context.parseSettings = rb::ParseDriverSettingsTree;
+		context.sentinelDriftMax = atof(settings.Get("limits.sentinel_drift_max").c_str());
 		if (!LoadSuites(rb::ApplicationDirectory() + "/suites", &context.suites))
 			return 1;
 		std::vector<std::string> args(argv + 2, argv + argc);
-		if (strcmp(argv[1], "compare") == 0)
+		if (strcmp(command, "compare") == 0)
 			return rb::CompareCommand(args, context);
-		if (strcmp(argv[1], "report") == 0)
+		if (strcmp(command, "report") == 0)
 			return rb::ReportCommand(args, context);
-		return rb::CalibrateCommand(args, context);
+		if (strcmp(command, "calibrate") == 0)
+			return rb::CalibrateCommand(args, context);
+		if (strcmp(command, "campaign") == 0)
+			return rb::CampaignCommand(args, context);
+		if (strcmp(command, "history") == 0)
+			return rb::HistoryCommand(args, context);
+		return rb::ImportLegacyCommand(args, context);
 	}
 	PrintUsage(stderr);
 	return 2;

@@ -117,6 +117,11 @@ build_libprobe() {
 	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_libprobe.c -o $OUT/rb_libprobe.o \
 		&& $CC $LINK_PRE $OUT/rb_libprobe.o $LIBS_C -o $OUT/rb_libprobe
 }
+# 4d. rb_stamp.c (kits/src): boot stamp helper run from UserBootscript (SPEC §5.4.5), plain C.
+build_stamp() {
+	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_stamp.c -o $OUT/rb_stamp.o \
+		&& $CC $LINK_PRE $OUT/rb_stamp.o $LIBS_C -o $OUT/rb_stamp
+}
 # 5. ipcbench.cpp (kits/src, out of tree).
 build_ipcbench() {
 	$CC -c $SRC/ipcbench.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -o $OUT/ipcbench.o \
@@ -132,6 +137,7 @@ record AlphaCompositeExactTest build_alpha AlphaCompositeExactTest
 record ipcbench build_ipcbench
 record rb_sentinel build_sentinel
 record rb_libprobe build_libprobe
+record rb_stamp build_stamp
 set +x
 rm -f $OUT/*.o
 

@@ -4,6 +4,7 @@
  */
 #include "Platform.h"
 
+#include <FindDirectory.h>
 #include <OS.h>
 #include <image.h>
 
@@ -96,6 +97,17 @@ ApplicationDirectory()
 		}
 	}
 	return std::string();
+}
+
+
+
+std::string
+UserSettingsDirectory()
+{
+	char path[B_PATH_NAME_LENGTH];
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, -1, false, path, sizeof(path)) != B_OK)
+		return std::string();
+	return path;
 }
 
 }	// namespace rb

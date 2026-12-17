@@ -446,6 +446,14 @@ Compare(const std::vector<const RunData*>& sideA, const std::vector<const RunDat
 		}
 		if (comparison.changedFiles.empty())
 			comparison.identity = "NO_CHANGE";
+		for (const std::string& path : comparison.changedFiles) {
+			std::string name = path.substr(path.rfind('/') + 1);
+			if (!options.expectChanged.empty() && comparison.identity.empty()
+				&& std::find(options.expectChanged.begin(), options.expectChanged.end(), name)
+					== options.expectChanged.end())
+				comparison.identity = "CONFOUNDED: " + name
+					+ " changed, but the campaign expects changes only in the listed files";
+		}
 	}
 
 	// Suites in canonical order, then any others; the sentinel is never compared.

@@ -10,6 +10,10 @@
 #include "KitInfo.h"
 #include "Lock.h"
 #include "Compare.h"
+#include "History.h"
+#include "Commands.h"
+#include "Campaign.h"
+#include "Boot.h"
 #include "Manifest.h"
 #include "Ntp.h"
 #include "Parsers.h"
@@ -34,6 +38,10 @@
 #include <memory>
 #include <thread>
 #include <unistd.h>
+
+namespace rb {
+bool MiniParseDriverSettings(const std::string& text, SettingsNode* root);
+}
 
 namespace {
 
@@ -598,6 +606,7 @@ struct RunFixture {
 		context.runnerTuning.idleSampleUs = 3000;
 		context.settleBetweenUs = 0;
 		context.planTuning.warmupS = 1;
+		context.parseSettings = rb::MiniParseDriverSettings;	// libroot's parser on Haiku
 		runs = kit.root + "/root/runs";
 		outPath = kit.root + "/out.txt";
 	}
@@ -1234,6 +1243,169 @@ TestRunOverlay()
 	}
 }
 
+
+
+// ---- stage 5: campaigns, history, boot stamp ----
+
+/** @brief Runs one kernel quick run with the given identity file and campaign side. */
+int
+CampaignRun(RunFixture& fixture, const std::string& kernel, const std::string& side,
+	const std::string& campaign = "c1", const std::string& tier = "quick",
+	std::vector<std::string> expect = {}, bool calibration = false)
+{
+	fixture.context.facts.Add("identity./boot/system/kernel_x86_64", kernel);
+	fixture.context.facts.Add("identity./boot/system/lib/libroot.so", "libroot-1");
+	rb::RunRequest request = Request();
+	request.tier = tier;
+	request.campaign = campaign;
+	request.side = side;
+	request.expect = expect;
+	request.calibration = calibration;
+	return fixture.Run(request);
+}
+
+
+rb::Campaign
+ReadCampaign(RunFixture& fixture, const std::string& name)
+{
+	rb::Campaign campaign;
+	std::string error;
+	CHECK(rb::LoadCampaign(rb::CampaignPath(fixture.kit.root + "/root", name),
+		rb::MiniParseDriverSettings, &campaign, &error));
+	return campaign;
+}
+
+
+void
+TestRunCampaign()
+{
+	FakeKit kit;
+	RunFixture fixture(kit);
+	CHECK(CampaignRun(fixture, "k-base", "A") == rb::kExitOk);
+	rb::Campaign campaign = ReadCampaign(fixture, "c1");
+	CHECK(campaign.tier == "quick" && campaign.suites == std::vector<std::string>{"kernel"}
+		&& campaign.mode == "image" && campaign.order == "ABBAAB" && campaign.runs.size() == 1
+		&& campaign.runs[0].identity == "ok" && campaign.runs[0].block == 1);
+	CHECK(fixture.Output().find("next: side B, run 1 of 3") != std::string::npos);
+
+	// A different tier or suite list is refused (SPEC §7.1).
+	CHECK(CampaignRun(fixture, "k-base", "B", "c1", "smoke") == rb::kExitRefused);
+	CHECK(fixture.Output().find("uses tier quick") != std::string::npos);
+
+	CHECK(CampaignRun(fixture, "k-cand", "B") == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-cand", "B") == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-base", "A") == rb::kExitOk);
+	campaign = ReadCampaign(fixture, "c1");
+	CHECK(campaign.runs.size() == 4 && campaign.runs[3].block == 2 && campaign.runs[3].side == "A");
+	for (const rb::CampaignRun& run : campaign.runs)
+		CHECK(run.identity == "ok");
+	// A side-A run whose identity differs from earlier side-A runs: CONFOUNDED.
+	CHECK(CampaignRun(fixture, "k-other", "A") == rb::kExitOk);
+	// A side-B run equal to side A: NO_CHANGE.
+	CHECK(CampaignRun(fixture, "k-base", "B") == rb::kExitOk);
+	campaign = ReadCampaign(fixture, "c1");
+	CHECK(campaign.runs.size() == 6 && campaign.runs[4].identity == "CONFOUNDED"
+		&& campaign.runs[5].identity == "NO_CHANGE" && campaign.NextIndex() == -1);
+
+	// The campaign command shows it; report uses the campaign file.
+	rb::CommandContext context;
+	context.runRoot = kit.root + "/root";
+	context.parseSettings = rb::MiniParseDriverSettings;
+	context.suites = kit.suites;
+	FILE* out = fopen(fixture.outPath.c_str(), "w");
+	context.out = out;
+	context.err = out;
+	CHECK(rb::CampaignCommand({"c1"}, context) == 0);
+	CHECK(rb::CampaignCommand({"c1", "--next"}, context) == 0);
+	CHECK(rb::CampaignCommand({}, context) == 0);
+	CHECK(rb::ReportCommand({"c1"}, context) == 0);
+	fclose(out);
+	std::string text = fixture.Output();
+	CHECK(text.find("status       complete, 2 run(s) with an identity problem") != std::string::npos);
+	CHECK(text.find("A(done) B(done) B(done) A(done) A(done) B(done)") != std::string::npos);
+	CHECK(text.find("CONFOUNDED: identity differs within side A") != std::string::npos);
+
+	// expect: the patch may change only libroot.so, but the kernel changed.
+	CHECK(CampaignRun(fixture, "k-base", "A", "c2", "quick", {"libroot.so"}) == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-cand", "B", "c2") == rb::kExitOk);
+	campaign = ReadCampaign(fixture, "c2");
+	CHECK(campaign.expect == std::vector<std::string>{"libroot.so"}
+		&& campaign.runs[1].identity == "CONFOUNDED");
+	CHECK(fixture.Output().find("kernel_x86_64 changed, the campaign expects only libroot.so")
+		!= std::string::npos);
+
+	// A calibration campaign: equal identities are right, a difference is CONFOUNDED.
+	CHECK(CampaignRun(fixture, "k-base", "A", "cal", "quick", {}, true) == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-base", "B", "cal") == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-base", "B", "cal") == rb::kExitOk);
+	CHECK(CampaignRun(fixture, "k-base", "A", "cal") == rb::kExitOk);
+	campaign = ReadCampaign(fixture, "cal");
+	CHECK(campaign.calibration && campaign.runs.size() == 4);
+	for (const rb::CampaignRun& run : campaign.runs)
+		CHECK(run.identity == "ok");
+	out = fopen(fixture.outPath.c_str(), "w");
+	context.out = out;
+	context.err = out;
+	CHECK(rb::CalibrateCommand({"--campaign", "cal"}, context) == 0);
+	fclose(out);
+	CHECK(fixture.Output().find("kernel: 2 A/A pair(s)") != std::string::npos);
+
+	// History: one line per run, each run once.
+	int skipped;
+	std::vector<rb::HistoryEntry> history = rb::ReadHistory(rb::HistoryPath(context.runRoot),
+		&skipped);
+	CHECK(history.size() == 12 && skipped == 0);
+	if (!history.empty()) {
+		CHECK(history[0].campaign == "c1" && history[0].side == "A"
+			&& history[0].medians.count("kernel/fork_0/us_per_fork") == 1);
+		CHECK(history[0].identityId != history[1].identityId);
+	}
+	out = fopen(fixture.outPath.c_str(), "w");
+	context.out = out;
+	CHECK(rb::HistoryCommand({"--metric", "kernel/fork_0/*"}, context) == 0);
+	fclose(out);
+	CHECK(fixture.Output().find("identity changed") != std::string::npos);
+}
+
+
+void
+TestRunBootStamp()
+{
+	FakeKit kit;
+	RunFixture fixture(kit);
+	std::string root = kit.root + "/root";
+	rb::MakeDirectories(root + "/boot");
+	// A stamp of this boot (FakePlatform's BootId is "posix"), 5 s before now.
+	int64_t now = fixture.platform.Now();
+	rb::WriteFile(rb::StampPath(root), std::to_string(now - 5000000) + " posix\n");
+	fixture.platform.syslog = kit.root + "/syslog";
+	rb::WriteFile(fixture.platform.syslog, "KERN: Welcome to the Haiku boot loader!\n"
+		"KERN: boot_timeline: loader_entry 700000 us (+0 us)\n"
+		"KERN: boot_timeline: kernel_entry 1300000 us (+600000 us)\n");
+	CHECK(fixture.Run(Request()) == rb::kExitOk);
+	std::vector<std::string> rows = fixture.Lines("results.jsonl");
+	CHECK(Count(rows, "\"suite\":\"boot\"") == 4);
+	CHECK(Count(rows, "\"metric\":\"session_stamp_s\"") == 1
+		&& Count(rows, "\"metric\":\"stamp_system_time_us\",\"value\":" + std::to_string(now - 5000000)) == 1);
+	CHECK(Count(rows, "\"metric\":\"kernel_entry_s\",\"value\":1.3") == 1);
+	CHECK(RunJson(fixture).find("\"stamp\":\"consumed\"") != std::string::npos);
+	struct stat info;
+	CHECK(stat(rb::StampPath(root).c_str(), &info) != 0);
+
+	// The next run in the same boot has no stamp: no boot rows.
+	rb::RemoveTree(root + "/runs");
+	CHECK(fixture.Run(Request()) == rb::kExitOk);
+	CHECK(Count(fixture.Lines("results.jsonl"), "\"suite\":\"boot\"") == 0);
+	CHECK(RunJson(fixture).find("\"stamp\":\"none\"") != std::string::npos);
+
+	// A stamp from another boot is set aside, not used.
+	rb::RemoveTree(root + "/runs");
+	rb::WriteFile(rb::StampPath(root), "1000 another-boot\n");
+	CHECK(fixture.Run(Request()) == rb::kExitOk);
+	CHECK(Count(fixture.Lines("results.jsonl"), "\"suite\":\"boot\"") == 0);
+	CHECK(RunJson(fixture).find("\"stamp\":\"stale\"") != std::string::npos);
+}
+
 }	// namespace
 
 
@@ -1256,6 +1428,8 @@ RunStage2Tests(const std::string& fixtures)
 	TestRunProcessesParallel();
 	TestRunCapabilities();
 	TestRunOverlay();
+	TestRunCampaign();
+	TestRunBootStamp();
 #ifdef __HAIKU__
 	TestKernelManifestFile(fixtures);
 #endif

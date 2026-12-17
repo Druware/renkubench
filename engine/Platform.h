@@ -67,6 +67,9 @@ public:
 
 /** @brief Directory of the running application binary, or "". */
 std::string ApplicationDirectory();
+
+/** @brief find_directory(B_USER_SETTINGS_DIRECTORY), or "". */
+std::string UserSettingsDirectory();
 #endif
 
 }	// namespace rb

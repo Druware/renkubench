@@ -24,4 +24,7 @@ void RunStage3Tests(const std::string& fixtures);
 /** @brief Stage 4 unit tests (test_stage4.cpp). */
 void RunStage4Tests();
 
+/** @brief Stage 5 unit tests (test_stage5.cpp). */
+void RunStage5Tests(const std::string& fixtures);
+
 #endif	// RENKUBENCH_TEST_CHECK_H

@@ -4,7 +4,9 @@
  */
 #include "Run.h"
 
+#include "Boot.h"
 #include "FileUtil.h"
+#include "History.h"
 #include "Json.h"
 #include "KitInfo.h"
 #include "Lock.h"
@@ -13,6 +15,7 @@
 #include "Parsers.h"
 #include "Process.h"
 #include "Results.h"
+#include "RunData.h"
 
 #include <algorithm>
 #include <cctype>
@@ -147,6 +150,12 @@ struct RunState {
 	NtpPoint ntpEnd;
 	double clockRatio = 0;
 	bool clockSkew = false;
+	// Campaign (SPEC §7.1).
+	Campaign campaignData;
+	std::string campaignPath;
+	// Boot stamp (SPEC §5.4.5).
+	StampResult stamp;
+	std::vector<std::pair<std::string, int64_t>> bootTimeline;
 	// Overlay mode (SPEC §7.2).
 	std::string overlayDir;		///< realpath of the overlay directory, "" = image mode
 	OverlayCheck overlay;
@@ -182,6 +191,9 @@ private:
 	int _Steps(Runner& runner, bool* interrupted);
 	void _AddRows(const Step& step, const LedgerEntry& entry);
 	bool _ProbeOverlay(const RunnerOptions& options);
+	int _PrepareCampaign();
+	void _RecordCampaign(const RunData& run);
+	void _BootRows();
 	void _ClockStart();
 	std::string _ClockJson() const;
 	void _ClockEnd();
@@ -320,6 +332,7 @@ RunExecutor::Execute()
 			fState.runFlags.push_back("OVERLAY_NOT_APPLIED");
 			_Print("OVERLAY_NOT_APPLIED: %s\n", fState.overlay.problem.c_str());
 		}
+		_BootRows();
 		_ClockStart();
 		bool interrupted = false;
 		exitCode = _Steps(runner, &interrupted);
@@ -329,6 +342,19 @@ RunExecutor::Execute()
 		_Finish(throttle, runner, interrupted);
 	}
 	ReleaseLock(fState.lockPath, fState.lockOwner);
+
+	// After the run, outside any timed window: history (SPEC §9.4) and campaign (§7.1).
+	RunData finished;
+	std::string loadError;
+	if (LoadRun(fState.dir, LoadOptions(), &finished, &loadError)) {
+		bool added;
+		if (!AppendHistory(settings.Get("run_root"), finished, &added))
+			_Error("cannot append to " + HistoryPath(settings.Get("run_root")));
+		if (!fState.campaign.empty())
+			_RecordCampaign(finished);
+	} else
+		_Error("cannot read back the run for history and campaign: " + loadError);
+
 	if (fRequest.quiet)
 		fprintf(fContext.out, "%s %s\n", fState.dir.c_str(),
 			exitCode == kExitOk ? "OK" : "ABORTED");
@@ -379,16 +405,9 @@ RunExecutor::_Prepare()
 		+ SafeName(fContext.settings.Get("machine_name")) + "-" + fState.label;
 	fState.dir = runsDir + "/" + fState.id;
 	if (!fState.campaign.empty()) {
-		// Block = 1 + the earlier runs of this campaign and side (SPEC §7.1, §7.3).
-		fState.block = 1;
-		for (const std::string& name : ListNames(runsDir)) {
-			std::string text, error;
-			JsonValue json;
-			if (ReadFile(runsDir + "/" + name + "/run.json", &text)
-				&& ParseJson(text, &json, &error) && json.String("campaign") == fState.campaign
-				&& json.String("side") == fState.side)
-				fState.block++;
-		}
+		int result = _PrepareCampaign();
+		if (result != kExitOk)
+			return result;
 	}
 	std::string error;
 	if (!_BuildPlan(&error)) {
@@ -452,6 +471,12 @@ RunExecutor::_PrepareResume()
 		_Error("the plan of run " + fState.id + " differs from what this version and "
 			"kit would run; it cannot be resumed");
 		return kExitRefused;
+	}
+
+	if (!fState.campaign.empty()) {
+		int result = _PrepareCampaign();
+		if (result != kExitOk)
+			return result;
 	}
 
 	std::string ledger;
@@ -704,6 +729,158 @@ RunExecutor::_ClockStart()
 }
 
 
+int
+RunExecutor::_PrepareCampaign()
+{
+	// SPEC §7.1: the campaign is created by its first run; mode, tier and suites
+	// are fixed then, and later runs must match.
+	std::string runRoot = fContext.settings.Get("run_root");
+	fState.campaignPath = CampaignPath(runRoot, fState.campaign);
+	std::string mode = fState.overlayDir.empty() ? "image" : "overlay";
+	std::string text, error;
+	if (ReadFile(fState.campaignPath, &text)) {
+		if (!LoadCampaign(fState.campaignPath, fContext.parseSettings, &fState.campaignData,
+				&error)) {
+			_Error(error);
+			return kExitRefused;
+		}
+		std::string mismatch = CampaignMismatch(fState.campaignData, mode, fState.tier,
+			fState.suiteNames);
+		if (!mismatch.empty()) {
+			_Error(mismatch + " (SPEC §7.1); start a new campaign for this run");
+			return kExitRefused;
+		}
+	} else {
+		Campaign& campaign = fState.campaignData;
+		campaign.name = fState.campaign;
+		campaign.mode = mode;
+		campaign.tier = fState.tier;
+		campaign.suites = fState.suiteNames;
+		std::sort(campaign.suites.begin(), campaign.suites.end());
+		std::string order = NormalizeOrder(fRequest.order);
+		campaign.order = order.empty() ? "ABBAAB" : order;
+		campaign.calibration = fRequest.calibration;
+		campaign.expect = fRequest.expect;
+		campaign.created = IsoUtc(fState.startRealUs);
+	}
+	std::string next = fState.campaignData.NextSide();
+	if (!next.empty() && next != fState.side)
+		_Print("note: campaign %s planned side %s next, this run is side %s\n",
+			fState.campaign.c_str(), next.c_str(), fState.side.c_str());
+	fState.block = fState.campaignData.RunsOn(fState.side) + 1;
+	return kExitOk;
+}
+
+
+void
+RunExecutor::_RecordCampaign(const RunData& run)
+{
+	// SPEC §7.1/§7.4: identity check against the campaign's earlier runs.
+	Campaign& campaign = fState.campaignData;
+	std::string runsDir = fContext.settings.Get("run_root") + "/runs/";
+	std::string status = "ok";
+	std::string why;
+	auto baseName = [](const std::string& path) { return path.substr(path.rfind('/') + 1); };
+	for (const CampaignRun& earlier : campaign.runs) {
+		RunData other;
+		std::string error;
+		if (!LoadRun(runsDir + earlier.id, LoadOptions(), &other, &error))
+			continue;
+		bool same = other.identity == run.identity;
+		if (earlier.side == fState.side && !same && status == "ok") {
+			status = "CONFOUNDED";
+			why = "identity differs from " + earlier.id + " on the same side";
+		} else if (earlier.side != fState.side) {
+			if (same && !campaign.calibration && status == "ok") {
+				status = "NO_CHANGE";
+				why = "identity equals side " + earlier.side + " run " + earlier.id;
+			} else if (!same && campaign.calibration && status == "ok") {
+				status = "CONFOUNDED";
+				why = "calibration campaign, but identity differs from " + earlier.id;
+			} else if (!same && !campaign.expect.empty() && status == "ok") {
+				for (const auto& entry : run.identity) {
+					auto found = other.identity.find(entry.first);
+					std::string name = baseName(entry.first);
+					if ((found == other.identity.end() || found->second != entry.second)
+						&& std::find(campaign.expect.begin(), campaign.expect.end(), name)
+							== campaign.expect.end()) {
+						status = "CONFOUNDED";
+						why = name + " changed, the campaign expects only "
+							+ Join(campaign.expect, ",");
+						break;
+					}
+				}
+			}
+		}
+	}
+	CampaignRun entry;
+	entry.id = run.id;
+	entry.side = fState.side;
+	entry.block = fState.block;
+	entry.identity = status;
+	campaign.runs.push_back(entry);
+	if (!MakeDirectories(fContext.settings.Get("run_root") + "/campaigns")
+		|| !WriteFile(fState.campaignPath, FormatCampaign(campaign)))
+		_Error("cannot write " + fState.campaignPath);
+	_Print("campaign %s: side %s block %d, identity %s%s%s; %s\n", campaign.name.c_str(),
+		fState.side.c_str(), fState.block, status.c_str(), why.empty() ? "" : " - ",
+		why.c_str(), NextHint(campaign).c_str());
+}
+
+
+void
+RunExecutor::_BootRows()
+{
+	// SPEC §5.4.5: the first run in a fresh boot consumes the stamp; boot rows
+	// (and boot timeline rows from the syslog) come only with a consumed stamp.
+	fState.stamp = ConsumeStamp(fContext.settings.Get("run_root"), fState.id,
+		fPlatform.BootId(), fPlatform.Now());
+	if (fState.stamp.status != "consumed")
+		return;
+	std::string syslog;
+	ReadFile(fPlatform.SyslogPath(), &syslog);
+	fState.bootTimeline = ParseBootTimeline(syslog);
+
+	std::vector<std::string> missing;
+	Row base;
+	base.suite = "boot";
+	base.suiteVersion = 1;
+	base.suiteKit = SuiteKitId(fState.kitSha256, {"rb_stamp"}, &missing);
+	base.rep = 1;
+	base.tMonoUs = fState.stamp.systemTimeUs;
+	base.flags = fState.runFlags;
+	base.bench = "session_stamp";
+	base.hasValue = true;
+	Row session = base;
+	session.metric = "session_stamp_s";
+	session.value = fState.stamp.systemTimeUs / 1e6;
+	session.unit = "s";
+	session.better = "lower";
+	session.klass = "verdict";
+	fState.rows.push_back(session);
+	Row raw = base;
+	raw.metric = "stamp_system_time_us";
+	raw.value = static_cast<double>(fState.stamp.systemTimeUs);
+	raw.unit = "us";
+	raw.better = "lower";
+	raw.klass = "info";
+	fState.rows.push_back(raw);
+	for (const auto& milestone : fState.bootTimeline) {
+		Row row = base;
+		row.bench = "boot_timeline";
+		row.metric = milestone.first + "_s";
+		row.value = milestone.second / 1e6;
+		row.unit = "s";
+		row.better = "lower";
+		row.klass = BootTimelineClass(milestone.first);
+		fState.rows.push_back(row);
+	}
+	_Print("boot stamp: session started %.3f s after system_time() zero%s\n",
+		fState.stamp.systemTimeUs / 1e6, fState.bootTimeline.empty() ? ""
+		: (", " + std::to_string(fState.bootTimeline.size()) + " boot timeline milestones").c_str());
+}
+
+
 bool
 RunExecutor::_ProbeOverlay(const RunnerOptions& options)
 {
@@ -849,6 +1026,12 @@ RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 		+ ",\n  \"suites\":[" + suites + "]"
 		+ ",\n  \"flags\":[" + flags + "]"
 		+ ",\n  \"clock\":" + _ClockJson()
+		+ ",\n  \"boot\":{\"stamp\":" + JsonString(fState.stamp.status)
+			+ (fState.stamp.status == "consumed" ? ",\"system_time_us\":"
+				+ std::to_string(fState.stamp.systemTimeUs) : std::string())
+			+ (fState.stamp.reason.empty() ? std::string() : ",\"reason\":"
+				+ JsonString(fState.stamp.reason))
+			+ ",\"timeline_milestones\":" + std::to_string(fState.bootTimeline.size()) + "}"
 		+ ",\n  \"mode\":" + (fState.overlayDir.empty() ? "\"image\"" : "\"overlay\"")
 		+ ",\n  \"overlay\":" + overlay
 		+ ",\n  \"quirks\":[" + quirks + "]"
@@ -932,6 +1115,10 @@ RunExecutor::_Log(const ThrottleSummary& throttle, Runner& runner, const std::st
 				+ Number(fState.clockRatio) + (fState.clockSkew ? ": CLOCK_SKEW" : ": ok")
 			: "unchecked: " + fState.clockReason) << "\n"
 		<< "run flags      " << Join(fState.runFlags, " ") << "\n";
+	log << "boot stamp     " << fState.stamp.status
+		<< (fState.stamp.status == "consumed" ? ": session started "
+			+ Seconds(fState.stamp.systemTimeUs) + " s after system_time() zero" : std::string())
+		<< (fState.stamp.reason.empty() ? std::string() : " (" + fState.stamp.reason + ")") << "\n";
 	if (!fState.overlayDir.empty()) {
 		log << "overlay        " << fState.overlayDir << ", side " << fState.side << ": "
 			<< (fState.overlay.applied ? "proof ok" : "OVERLAY_NOT_APPLIED: " + fState.overlay.problem)
@@ -1064,12 +1251,27 @@ SafeName(const std::string& text)
 int
 ExecuteOverlayCampaign(const RunRequest& request, RunContext& context)
 {
-	std::string order = request.order.empty() ? "ABBAAB" : request.order;
-	for (char side : order) {
-		if (side != 'A' && side != 'B') {
-			fprintf(context.err, "renkubench: block order may contain only A and B\n");
-			return kExitUsage;
+	std::string order = request.order.empty() ? "ABBAAB" : NormalizeOrder(request.order);
+	if (order.empty()) {
+		fprintf(context.err, "renkubench: block order may contain only A and B\n");
+		return kExitUsage;
+	}
+	// An existing campaign continues with the rest of its own order.
+	Campaign existing;
+	std::string error;
+	std::string path = CampaignPath(context.settings.Get("run_root"), SafeName(request.campaign));
+	std::string text;
+	if (ReadFile(path, &text)) {
+		if (!LoadCampaign(path, context.parseSettings, &existing, &error)) {
+			fprintf(context.err, "renkubench: %s\n", error.c_str());
+			return kExitRefused;
 		}
+		int next = existing.NextIndex();
+		if (next < 0) {
+			fprintf(context.err, "renkubench: campaign %s is complete\n", existing.name.c_str());
+			return kExitRefused;
+		}
+		order = existing.order.substr(static_cast<size_t>(next));
 	}
 	for (size_t i = 0; i < order.size(); i++) {
 		if (Runner::StopRequested())
