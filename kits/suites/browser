@@ -1,0 +1,65 @@
+# browser suite (SPEC §5.4.6). Manifest format: engine/Manifest.h.
+# WebKitLegacy driven by the kit's wklrun in a fixed 1400x1100 window; pages from the bundled
+# page kit, served by rb_httpd on 127.0.0.1 for each rep (httpd yes), memory sampled by the
+# engine every 10 s (memory yes). Needs a desktop and the haikuwebkit package; without either
+# every bench is SKIP:no-cap:<capability>. Run from the CLI with --quiet or from an ssh session
+# (SPEC §2.5): nothing else may draw while it runs. JSC options: settings key browser.jsc_env.
+name		browser
+version		1
+requires	desktop webkitlegacy
+kit_items	wklrun rb_httpd pages.sha256
+
+metric_class {
+	score_delta			info
+	iter_*				info
+	tests				info
+	*_score				info
+	worst_frame_ms		info
+	duration_ms			info
+	*_first_ms			info
+	committed_mb		info
+	peak_committed_mb	info
+}
+
+bench speedometer31 {
+	parser		speedometer
+	timeout_s	3600
+	httpd		yes
+	memory		yes
+	smoke	{ reps 1; command "{kit}/wklrun --settings {profile} --timeout 900 http://127.0.0.1:{port}/Speedometer3.1/?startAutomatically&iterationCount=1&nowakelockpatch" }
+	quick	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 1800 http://127.0.0.1:{port}/Speedometer3.1/?startAutomatically&iterationCount=5&nowakelockpatch" }
+	full	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 3500 http://127.0.0.1:{port}/Speedometer3.1/?startAutomatically&iterationCount=10&nowakelockpatch" }
+	browser	{ reps 4; command "{kit}/wklrun --settings {profile} --timeout 3500 http://127.0.0.1:{port}/Speedometer3.1/?startAutomatically&iterationCount=10&nowakelockpatch" }
+}
+
+bench jetstream22 {
+	parser		jetstream
+	timeout_s	5400
+	httpd		yes
+	memory		yes
+	smoke	{ reps 1; command "{kit}/wklrun --settings {profile} --timeout 600 http://127.0.0.1:{port}/JetStream2.2/index.html?report=true&test=Basic&test=UniPoker" }
+	full	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 5300 http://127.0.0.1:{port}/JetStream2.2/index.html?report=true" }
+	browser	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 5300 http://127.0.0.1:{port}/JetStream2.2/index.html?report=true" }
+}
+
+bench scroll {
+	parser		scroll
+	timeout_s	180
+	httpd		yes
+	memory		yes
+	smoke	{ reps 1; command "{kit}/wklrun --settings {profile} --timeout 120 http://127.0.0.1:{port}/renkubench/scroll.html" }
+	quick	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 120 http://127.0.0.1:{port}/renkubench/scroll.html" }
+	full	{ reps 5; command "{kit}/wklrun --settings {profile} --timeout 120 http://127.0.0.1:{port}/renkubench/scroll.html" }
+	browser	{ reps 4; command "{kit}/wklrun --settings {profile} --timeout 120 http://127.0.0.1:{port}/renkubench/scroll.html" }
+}
+
+bench pageload {
+	parser		pageload
+	timeout_s	600
+	httpd		yes
+	memory		yes
+	smoke	{ reps 1; command "{kit}/wklrun --settings {profile} --timeout 500 http://127.0.0.1:{port}/renkubench/pageload.html?loads=2" }
+	quick	{ reps 3; command "{kit}/wklrun --settings {profile} --timeout 500 http://127.0.0.1:{port}/renkubench/pageload.html?loads=5" }
+	full	{ reps 5; command "{kit}/wklrun --settings {profile} --timeout 500 http://127.0.0.1:{port}/renkubench/pageload.html?loads=5" }
+	browser	{ reps 4; command "{kit}/wklrun --settings {profile} --timeout 500 http://127.0.0.1:{port}/renkubench/pageload.html?loads=5" }
+}

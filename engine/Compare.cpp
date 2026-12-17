@@ -513,6 +513,8 @@ Compare(const std::vector<const RunData*>& sideA, const std::vector<const RunDat
 				suite.refusal = "INCOMPARABLE: suite_version";
 			else if (drawLike && run->frontend != all[0]->frontend)
 				suite.refusal = "INCOMPARABLE: frontend";
+			else if (name == "browser" && run->browser != all[0]->browser)
+				suite.refusal = "INCOMPARABLE: browser (engine, JIT or JSC options differ)";
 			else if (uptimeConstraint && UptimeBand(run->uptimeUs) != UptimeBand(all[0]->uptimeUs))
 				suite.refusal = "INCOMPARABLE: uptime_band";
 		}

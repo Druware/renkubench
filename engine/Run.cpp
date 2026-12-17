@@ -5,6 +5,7 @@
 #include "Run.h"
 
 #include "Boot.h"
+#include "Browser.h"
 #include "FileUtil.h"
 #include "History.h"
 #include "Json.h"
@@ -16,6 +17,7 @@
 #include "Process.h"
 #include "Results.h"
 #include "RunData.h"
+#include "Sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -135,6 +137,8 @@ struct RunState {
 	int block = 0;
 	std::vector<std::string> suiteNames;
 	std::vector<const SuiteSpec*> suites;
+	std::string browser;			///< browser fingerprint, "" without the browser suite
+	std::vector<std::string> jscEnv;	///< JSC options for the browser children
 	std::string kitSha256;
 	std::string kitId;
 	std::map<std::string, std::string> suiteKit;	///< suite -> suite_kit_id
@@ -198,6 +202,7 @@ private:
 	std::string _ClockJson() const;
 	void _ClockEnd();
 	void _Finish(const ThrottleSummary& throttle, Runner& runner, bool interrupted);
+	std::string _BrowserJson();
 	std::string _RunJson(const ThrottleSummary& throttle, const std::string& done,
 		int64_t endUs, int64_t endRealUs);
 	std::string _Log(const ThrottleSummary& throttle, Runner& runner,
@@ -283,6 +288,7 @@ RunExecutor::Execute()
 	if (!extra.empty())
 		options.foreignRegex = "(" + options.foreignRegex + ")|(" + extra + ")";
 	options.idleMinPct = atof(settings.Get("limits.idle_min_pct").c_str());
+	options.kitDir = fContext.kitDir;
 	if (!fState.overlayDir.empty() && fState.side == "B") {
 		// Only the children get the overlay; the engine uses the system libraries (SPEC §2.5).
 		options.childEnv.push_back("LIBRARY_PATH="
@@ -523,8 +529,28 @@ RunExecutor::_BuildPlan(std::string* error)
 		fState.suites.push_back(found);
 	}
 	std::vector<SuiteSpec> selected;
-	for (const SuiteSpec* suite : fState.suites)
+	bool browser = false;
+	for (const SuiteSpec* suite : fState.suites) {
 		selected.push_back(*suite);
+		browser = browser || suite->name == "browser";
+	}
+	if (browser) {
+		// SPEC §5.4.6, §8.6: JSC options (environment of the browser children only) and the
+		// engine are part of the browser fingerprint; the WebKit libraries are part of the
+		// identity, as they are what a WebKit patch changes.
+		std::vector<std::string> bad;
+		fState.jscEnv = JscEnvironment(fContext.settings.Get("browser.jsc_env"), &bad);
+		if (!bad.empty()) {
+			*error = "browser.jsc_env: '" + bad[0] + "' is not a JSC option (JSC_<name>=<value>)";
+			return false;
+		}
+		fState.browser = BrowserFingerprint(Fact(fContext, "arch"), fState.jscEnv);
+		for (const char* library : {"cap.webkitlegacy", "cap.javascriptcore"}) {
+			std::string path = Fact(fContext, library), hex;
+			if (!path.empty() && path != "absent")
+				fContext.facts.Add("identity." + path, Sha256File(path, &hex) ? hex : "unreadable");
+		}
+	}
 
 	PlanOptions options = fContext.planTuning;
 	options.tier = fState.tier;
@@ -541,10 +567,18 @@ RunExecutor::_BuildPlan(std::string* error)
 			return !Fact(fContext, "cap.gcc").empty() && Fact(fContext, "cap.gcc") != "absent";
 		if (name == "7z")
 			return !Fact(fContext, "cap.7z").empty() && Fact(fContext, "cap.7z") != "absent";
+		if (name == "webkitlegacy") {
+			return !Fact(fContext, "cap.webkitlegacy").empty()
+				&& Fact(fContext, "cap.webkitlegacy") != "absent";
+		}
 		return false;
 	};
 	if (!BuildPlan(selected, options, &fState.plan, error))
 		return false;
+	for (Step& step : fState.plan) {
+		if (step.suite == "browser" && step.kind == StepKind::kBench)
+			step.env = fState.jscEnv;
+	}
 
 	fState.rowContext.run = fState.id;
 	fState.rowContext.machine = fContext.settings.Get("machine_name");
@@ -972,6 +1006,22 @@ RunExecutor::_Finish(const ThrottleSummary& throttle, Runner& runner, bool inter
 }
 
 
+/** @brief run.json "browser": the fingerprint and its parts, or null without the browser suite. */
+std::string
+RunExecutor::_BrowserJson()
+{
+	if (fState.browser.empty())
+		return "null";
+	std::string env;
+	for (const std::string& option : fState.jscEnv)
+		env += (env.empty() ? "" : ",") + JsonString(option);
+	return "{\"fingerprint\":" + JsonString(fState.browser)
+		+ ",\"engine\":\"webkitlegacy\",\"jit\":" + JsonString(BrowserJit(Fact(fContext, "arch")))
+		+ ",\"jsc_env\":[" + env + "],\"served_from\":\"rb_httpd 127.0.0.1 (loopback)\""
+		+ ",\"library\":" + JsonString(Fact(fContext, "cap.webkitlegacy")) + "}";
+}
+
+
 std::string
 RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 	int64_t endUs, int64_t endRealUs)
@@ -1032,6 +1082,7 @@ RunExecutor::_RunJson(const ThrottleSummary& throttle, const std::string& done,
 			+ (fState.stamp.reason.empty() ? std::string() : ",\"reason\":"
 				+ JsonString(fState.stamp.reason))
 			+ ",\"timeline_milestones\":" + std::to_string(fState.bootTimeline.size()) + "}"
+		+ ",\n  \"browser\":" + _BrowserJson()
 		+ ",\n  \"mode\":" + (fState.overlayDir.empty() ? "\"image\"" : "\"overlay\"")
 		+ ",\n  \"overlay\":" + overlay
 		+ ",\n  \"quirks\":[" + quirks + "]"
@@ -1074,6 +1125,8 @@ RunExecutor::_Log(const ThrottleSummary& throttle, Runner& runner, const std::st
 		if (item.first.compare(0, 9, "identity.") == 0)
 			log << "identity       " << item.second << "  " << item.first.substr(9) << "\n";
 	}
+	if (!fState.browser.empty())
+		log << "browser        " << fState.browser << "\n";
 	log << "frontend       cli\n"
 		<< "tier           " << fState.tier << "\n"
 		<< "suites         ";

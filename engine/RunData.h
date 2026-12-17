@@ -56,6 +56,7 @@ struct RunData {
 	std::string acceleration;
 	std::string frontend;		///< cli, gui, shell-harness
 	std::string mode = "image";	///< image or overlay (SPEC §7.2, §7.3)
+	std::string browser;		///< browser fingerprint (SPEC §8.6), "" if none
 	std::string tier;
 	std::string label;
 	std::string appVersion;

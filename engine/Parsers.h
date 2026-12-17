@@ -56,6 +56,7 @@ bool HasParser(const std::string& name);
  * over concatenated runs), benchmark (lines/glyphs per second, average
  * iteration time), ipcbench ("<label>: X us"), exact ("PASS|FAIL: N of M
  * cases differ"). compile: time (bash `time`, default or TIMEFORMAT form).
+ * browser: speedometer, jetstream, scroll, pageload (Browser.h).
  * As in parse.py, a malformed number where parse.py's float() would raise
  * makes the whole parse empty.
  */

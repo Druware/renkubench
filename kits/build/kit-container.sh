@@ -4,7 +4,9 @@
 #   src/      out-of-tree benchmark sources (kits/src) and, if given, alpha_composite/
 #   app/      the renkubench sources (Makefile, VERSION, engine, cli, tests, kits)
 #   build/    this script and toolchain-<arch>.sh
-#   inputs/   sqlite3.c, sqlite3.h (sha256-checked by build.sh)
+#   inputs/   sqlite3.c, sqlite3.h (sha256-checked by build.sh); pagekit/ (the browser page kit,
+#             NOTICE-checked by build.sh); webkit/ (haikuwebkit and haikuwebkit_devel packages,
+#             sha256-checked by build.sh against kits/build/webkit.lock)
 # In-tree benchmarks are built with jam in the configured base tree ($RB_TREE/generated.<arch>);
 # out-of-tree sources are compiled with jam's flags (toolchain-<arch>.sh). Nothing in the tree's
 # sources is modified; jam only adds outputs under generated.<arch>/objects/.../tests.
@@ -122,6 +124,28 @@ build_stamp() {
 	$CC $COMMON -std=gnu11 $SYSINC -c $SRC/rb_stamp.c -o $OUT/rb_stamp.o \
 		&& $CC $LINK_PRE $OUT/rb_stamp.o $LIBS_C -o $OUT/rb_stamp
 }
+# 4e. rb_httpd.c (kits/src): loopback HTTP server of the browser suite (SPEC §5.4.6), plain C;
+#     sockets are in libnetwork.
+build_httpd() {
+	$CC $COMMON -std=gnu11 $SYSINC -I ../headers/os/net -c $SRC/rb_httpd.c -o $OUT/rb_httpd.o \
+		&& $CC $LINK_PRE $OUT/rb_httpd.o objects/haiku/$ARCH/release/system/libnetwork/libnetwork.so $LIBS_C -o $OUT/rb_httpd
+}
+# 4f. wklrun.cpp (kits/src): browser runner (SPEC §5.4.6) against haikuwebkit_devel. The packages
+#     are extracted into one directory so the devel package's library symlinks resolve.
+#     --allow-shlib-undefined: libWebKitLegacy's own dependencies (icu, curl, ...) are not in
+#     the build tree; they are resolved on the target.
+WEBKIT=$W/webkit
+build_wklrun() {
+	ls "$W"/inputs/webkit/haikuwebkit_devel-*.hpkg > /dev/null 2>&1 || return 1
+	rm -rf "$WEBKIT" && mkdir -p "$WEBKIT" || return 1
+	for package in "$W"/inputs/webkit/*.hpkg; do
+		LD_LIBRARY_PATH=$G/objects/linux/lib $HOSTTOOLS/package/package extract -C "$WEBKIT" "$package" || return 1
+	done
+	$CC -c $SRC/wklrun.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -I ../headers/os/net \
+			-I ../headers/private/netservices -I "$WEBKIT/develop/headers" -o $OUT/wklrun.o \
+		&& $CC $LINK_PRE -Xlinker --allow-shlib-undefined $OUT/wklrun.o \
+			"$WEBKIT/develop/lib/libWebKitLegacy.so" $LIBS_BE -o $OUT/wklrun
+}
 # 5. ipcbench.cpp (kits/src, out of tree).
 build_ipcbench() {
 	$CC -c $SRC/ipcbench.cpp $COMMON $CXXFLAGS $CXXINC $SYSINC -o $OUT/ipcbench.o \
@@ -138,6 +162,8 @@ record ipcbench build_ipcbench
 record rb_sentinel build_sentinel
 record rb_libprobe build_libprobe
 record rb_stamp build_stamp
+record rb_httpd build_httpd
+record wklrun build_wklrun
 set +x
 rm -f $OUT/*.o
 
@@ -145,6 +171,13 @@ rm -f $OUT/*.o
 record compile_bench.sh cp ../src/tests/system/benchmarks/compile_bench.sh "$OUT/"
 record sqlite3.c cp "$W/inputs/sqlite3.c" "$OUT/"
 record sqlite3.h cp "$W/inputs/sqlite3.h" "$OUT/"
+# The browser page kit (SPEC §5.4.6): the directory pages/ and its sha256 list pages.sha256,
+# which is the kit item (in kit.sha256, so in kit_id and the browser suite_kit_id).
+build_pages() {
+	rm -rf "$OUT/pages" && cp -r "$W/inputs/pagekit" "$OUT/pages" \
+		&& (cd "$OUT/pages" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$OUT/pages.sha256"
+}
+record pages.sha256 build_pages
 
 # 7. The app (engine + CLI) and the engine test binary, same compiler and link as the kit's
 #    BeAPI programs, without libbe, plus libnetwork (SNTP clock check, SPEC §6.2; getifaddrs
@@ -163,6 +196,7 @@ set +x
 #    and suite_kit_id (SPEC §4.1), STATUS.tsv, build-identity.txt.
 ITEMS=$(awk -F'\t' '$2 == "built" { print $1 }' "$W/STATUS.tsv" | LC_ALL=C sort)
 for item in $ITEMS; do cp "$OUT/$item" "$KIT/$item"; done
+[ ! -f "$KIT/pages.sha256" ] || cp -r "$OUT/pages" "$KIT/pages"
 (cd "$KIT" && sha256sum $ITEMS) > "$KIT/kit.sha256"
 "$W/build/kit-ids.sh" "$KIT/kit.sha256" "$W/app/kits/suite-items.txt" > "$KIT/kit-ids.txt"
 # The suite manifests' kit_items (used at run time) must match suite-items.txt (used here).
@@ -181,12 +215,21 @@ LC_ALL=C sort "$W/STATUS.tsv" > "$KIT/STATUS.tsv"
 	echo "UserBuildConfig:"
 	cat ../build/jam/UserBuildConfig
 	echo "alpha_composite: $ALPHA_ORIGIN"
+	echo "haikuwebkit packages (wklrun build, kits/build/webkit.lock):"
+	(cd "$W/inputs/webkit" 2>/dev/null && sha256sum *.hpkg) || echo "  none"
+	echo "page kit (kits/pages/pages.lock):"
+	grep -v '^#' "$W/app/kits/pages/pages.lock" || true
+	echo "page kit files: $(grep -c . "$KIT/pages.sha256" 2>/dev/null || echo 0)"
 	echo "sources (sha256):"
 	(cd "$SRC" && find . -type f | LC_ALL=C sort | xargs sha256sum)
 } > "$KIT/build-identity.txt"
 cat "$KIT/kit-ids.txt" "$KIT/STATUS.tsv"
 
 # 9. Package (SPEC §2.6): apps/RenkuBench/{RenkuBench,kit/}, bin/renkubench -> the app.
+#    The package build refuses a page kit whose NOTICE does not cover it (SPEC §5.4.6).
+if [ -d "$KIT/pages" ]; then
+	"$W/build/pages/check-notice.sh" "$KIT/pages" || { echo "refusing to package: page kit NOTICE incomplete"; exit 1; }
+fi
 VERSION=$(cat "$W/app/VERSION")
 P=$W/pkg
 mkdir -p "$P/apps/RenkuBench" "$P/bin"
@@ -196,8 +239,10 @@ cp -r "$W/app/kits/suites" "$P/apps/RenkuBench/suites"
 cp "$W/build.log" "$P/apps/RenkuBench/kit/build.log"
 cp "$W/app/LICENSE" "$W/app/NOTICE" "$P/apps/RenkuBench/"
 ln -s ../apps/RenkuBench/RenkuBench "$P/bin/renkubench"
-# Licenses in PackageInfo.in: "MIT" (renkubench, the Haiku-authored test sources) and "Public
-# Domain" (SQLite amalgamation) are system licenses, so package create needs no bundled texts.
+# Licenses in PackageInfo.in: "MIT" (renkubench, the Haiku-authored test sources), "Public
+# Domain" (SQLite amalgamation) and the page kit's licenses (BSD 2/3-clause, Apache v2, GNU GPL
+# v2, GNU LGPL v2/v2.1, MPL v1.1; kit/pages/NOTICE) are system licenses, so package create needs
+# no bundled texts; the page kit carries its own copies in kit/pages/LICENSES.
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@REVISION@/$REVISION/g" -e "s/@ARCH@/$ARCH/g" \
 	"$W/app/kits/package/PackageInfo.in" > "$W/PackageInfo"
 HPKG=$W/renkubench-$VERSION-$REVISION-$ARCH.hpkg

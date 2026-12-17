@@ -40,6 +40,8 @@ public:
 	virtual bool CpuActiveTimes(std::vector<int64_t>* active);
 	/** @brief Kills team/process @p id. */
 	virtual bool KillTeam(int32_t id);
+	/** @brief Committed memory of team @p id in bytes (sum of its areas' ram_size), -1 if unknown. */
+	virtual int64_t TeamMemoryBytes(int32_t id);
 	/** @brief The system log the crash check reads. */
 	virtual std::string SyslogPath();
 	/** @brief Identifies the current boot (resume is refused across boots). */
@@ -62,6 +64,7 @@ public:
 	std::vector<TeamEntry> Teams() override;
 	bool CpuActiveTimes(std::vector<int64_t>* active) override;
 	bool KillTeam(int32_t id) override;
+	int64_t TeamMemoryBytes(int32_t id) override;
 	std::string BootId() override;
 };
 

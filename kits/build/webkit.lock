@@ -1,0 +1,10 @@
+# haikuwebkit packages wklrun is built against (SPEC §4.4, §5.4.6), fetched by build.sh into the
+# build cache. Version-revision as pinned by the base tree's build/jam/repositories; sha256:
+#   arm64:  RenkuPorts/arm64.sha256 of the base tree (lines for haikuwebkit, haikuwebkit_devel)
+#   x86_64: HaikuPorts publishes no per-package sha256 list; these are the sha256 of the packages
+#           as downloaded on 2026-12-17 from the build-packages repository the tree pins.
+# <arch> <package file> <url> <sha256>
+arm64	haikuwebkit-1.10.0-6-arm64.hpkg	https://renkuports.druware.com/repo/arm64/packages/haikuwebkit-1.10.0-6-arm64.hpkg	99450366c9f98106e12926fe4bd437cbdfc0a18da94d94edf6eda77e030d893c
+arm64	haikuwebkit_devel-1.10.0-6-arm64.hpkg	https://renkuports.druware.com/repo/arm64/packages/haikuwebkit_devel-1.10.0-6-arm64.hpkg	cd8e700b8d049188431cda76327868a754b9c41640653b687ea6cfbe2ca32a2d
+x86_64	haikuwebkit-1.10.0-2-x86_64.hpkg	https://eu.hpkg.haiku-os.org/haikuports/master/build-packages/packages/haikuwebkit-1.10.0-2-x86_64.hpkg	a75f1cda212ff6670ae10aeff6c1ee369ad92547f1a394be3b1a1a95574254e6
+x86_64	haikuwebkit_devel-1.10.0-2-x86_64.hpkg	https://eu.hpkg.haiku-os.org/haikuports/master/build-packages/packages/haikuwebkit_devel-1.10.0-2-x86_64.hpkg	d7859a2b6f6632b72a7267eadb9f8edff593b31975aa9cda5b9e175083826994

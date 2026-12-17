@@ -37,7 +37,7 @@ PrintUsage(FILE* stream)
 		"\n"
 		"commands:\n"
 		"  detect      print detected machine facts and settings as key=value lines\n"
-		"  run --suites <s1,s2,...> --tier <smoke|quick|full> --label <label>\n"
+		"  run --suites <s1,s2,...> --tier <smoke|quick|full|browser> --label <label>\n"
 		"      [--campaign <name> --side <A|B>] [--quiet]\n"
 		"              run benchmark suites; results in <run_root>/runs/<runid>/\n"
 		"  run --suites ... --tier ... --label ... --campaign <name> --overlay-dir <dir>\n"

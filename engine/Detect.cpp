@@ -301,13 +301,28 @@ AddCapabilities(KeyValueList* out)
 		std::string path = FindInPath(tool);
 		out->Add(std::string("cap.") + tool, path.empty() ? "absent" : path);
 	}
-	std::string webkit;
+	// WebKitLegacy and its JavaScriptCore (SPEC §5.4.6): the haikuwebkit package installs
+	// only the versioned names (libWebKitLegacy.so.1, libJavaScriptCore.so.<n>); the
+	// unversioned .so link comes with haikuwebkit_devel. wklrun needs the .so.1.
+	std::string webkit, javascriptcore;
 	for (directory_which which : {B_SYSTEM_LIB_DIRECTORY, B_USER_LIB_DIRECTORY}) {
-		std::string path = Directory(which) + "/libWebKitLegacy.so";
-		if (webkit.empty() && Exists(path))
-			webkit = path;
+		std::string directory = Directory(which);
+		if (webkit.empty() && Exists(directory + "/libWebKitLegacy.so.1"))
+			webkit = directory + "/libWebKitLegacy.so.1";
+		// The shortest libJavaScriptCore.so.<n> is the soname the library is loaded by.
+		std::vector<std::string> names;
+		std::string shortest;
+		ListDirectory(directory, &names);
+		for (const std::string& name : names) {
+			if (name.compare(0, 21, "libJavaScriptCore.so.") == 0
+				&& (shortest.empty() || name.size() < shortest.size()))
+				shortest = name;
+		}
+		if (javascriptcore.empty() && !shortest.empty())
+			javascriptcore = directory + "/" + shortest;
 	}
 	out->Add("cap.webkitlegacy", webkit.empty() ? "absent" : webkit);
+	out->Add("cap.javascriptcore", javascriptcore.empty() ? "absent" : javascriptcore);
 }
 
 

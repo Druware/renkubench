@@ -78,6 +78,12 @@ JsonNumber(double value)
 	if (!std::isfinite(value))
 		return "null";
 	char buffer[64];
+	// Integral values (counts, microsecond times) as plain integers: the shortest %g
+	// form below would print e.g. 334914976630 as 3.3491497663e+11.
+	if (std::fabs(value) < 9007199254740992.0 && value == std::floor(value)) {
+		snprintf(buffer, sizeof(buffer), "%.0f", value);
+		return buffer;
+	}
 	// %.17g round-trips; shorter forms are tried first for readability.
 	for (int precision = 6; precision <= 17; precision++) {
 		snprintf(buffer, sizeof(buffer), "%.*g", precision, value);

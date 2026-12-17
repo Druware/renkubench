@@ -7,6 +7,8 @@
  */
 #include "Parsers.h"
 
+#include "Browser.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -688,6 +690,10 @@ const ParserEntry kParsers[] = {
 	{"ipcbench", ParseIpcbench},
 	{"exact", ParseExact},
 	{"time", ParseTime},
+	{"speedometer", ParseSpeedometer},
+	{"jetstream", ParseJetStream},
+	{"scroll", ParseScroll},
+	{"pageload", ParsePageload},
 	{"wall", [](const std::string&) { return std::vector<Measurement>(); }},
 };
 

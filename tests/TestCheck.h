@@ -27,4 +27,7 @@ void RunStage4Tests();
 /** @brief Stage 5 unit tests (test_stage5.cpp). */
 void RunStage5Tests(const std::string& fixtures);
 
+/** @brief Stage 6 unit tests (test_stage6.cpp); rb_httpd tests need RB_HTTPD. */
+void RunStage6Tests(const std::string& fixtures);
+
 #endif	// RENKUBENCH_TEST_CHECK_H

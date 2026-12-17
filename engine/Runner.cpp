@@ -4,6 +4,7 @@
  */
 #include "Runner.h"
 
+#include "Browser.h"
 #include "FileUtil.h"
 #include "Process.h"
 
@@ -315,12 +316,35 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 			}
 		}
 		std::string rawPath = fOptions.runDir + "/raw/" + entry.raw;
+		std::string stem = rawPath.substr(0, rawPath.size() - 4);	// without ".txt"
 		int rawFd = open(rawPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		if (rawFd < 0) {
 			entry.note = "cannot create " + rawPath;
 			entry.flags.push_back("NO_DATA");
 			_Ledger(entry);
 			return entry;
+		}
+		// Browser steps: rb_httpd and a fresh browser profile directory, before the timed
+		// window; {port} and {profile} in the command refer to them (SPEC §5.4.6).
+		std::vector<std::string> argv = step.argv;
+		pid_t httpd = -1;
+		std::string profileDir;
+		if (step.httpd) {
+			std::string note;
+			int port = _StartHttpd(stem, &httpd, &note);
+			if (port < 0) {
+				close(rawFd);
+				entry.note = note;
+				entry.flags.push_back("NO_DATA");
+				_Ledger(entry);
+				return entry;
+			}
+			profileDir = fOptions.tmpDir + "/profile-" + entry.raw.substr(0, entry.raw.size() - 4);
+			RemoveTree(profileDir);
+			MakeDirectories(profileDir);
+			for (std::string& arg : argv)
+				arg = ReplaceAll(ReplaceAll(arg, "{port}", std::to_string(port)), "{profile}",
+					profileDir);
 		}
 		int64_t syslogBefore = _SyslogSize();
 		size_t blankerBefore = BlankerKills().size();
@@ -330,11 +354,13 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 		std::vector<std::vector<std::string>> commands;
 		for (int i = 1; i <= copies; i++) {
 			std::vector<std::string> command;
-			for (const std::string& arg : step.argv)
+			for (const std::string& arg : argv)
 				command.push_back(ReplaceAll(arg, "{i}", std::to_string(i)));
 			commands.push_back(command);
 		}
-		std::vector<std::string> environment = EnvironmentWith(fOptions.childEnv);
+		std::vector<std::string> overrides = fOptions.childEnv;
+		overrides.insert(overrides.end(), step.env.begin(), step.env.end());
+		std::vector<std::string> environment = EnvironmentWith(overrides);
 		std::vector<char*> envp;
 		for (std::string& variable : environment)
 			envp.push_back(&variable[0]);
@@ -343,6 +369,9 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 			std::lock_guard<std::mutex> lock(fLock);
 			fTimedOut = false;
 			fDeadline = 0;
+			fSampleTeam = 0;
+			fMemorySamples = 0;
+			fMemoryLast = fMemoryPeak = -1;
 		}
 		bool parallel = step.parallel > 1;
 		// Parallel copies write to their own files (merged after the timed window):
@@ -388,6 +417,11 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 				break;
 			}
 			_TrackChild(child);
+			if (step.sampleMemory) {
+				std::lock_guard<std::mutex> lock(fLock);
+				fSampleTeam = static_cast<int32_t>(child);
+				fSampleTicks = 0;
+			}
 			if (StopRequested())
 				kill(child, SIGKILL);
 			if (parallel)
@@ -399,9 +433,15 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 			collect(child);
 		int64_t end = fPlatform.Now();
 		getrusage(RUSAGE_CHILDREN, &usageAfter);
+		int memorySamples;
+		int64_t memoryLast, memoryPeak;
 		{
 			std::lock_guard<std::mutex> lock(fLock);
 			fDeadline = 0;
+			fSampleTeam = 0;
+			memorySamples = fMemorySamples;
+			memoryLast = fMemoryLast;
+			memoryPeak = fMemoryPeak;
 		}
 		// After the timed window: merge the copies' output in copy order.
 		for (size_t i = 0; i < copyFds.size(); i++) {
@@ -415,6 +455,33 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 			ignored = write(rawFd, text.data(), text.size());
 			(void)ignored;
 			unlink(copyPath.c_str());
+		}
+		// Browser steps: stop rb_httpd, then append its output, its log, JetStream's
+		// report and the memory samples as sections of the raw file (Browser.h).
+		if (step.httpd) {
+			_StopHttpd(httpd);
+			const char* sections[][2] = {{"rb_httpd", ".httpd"}, {"log", ".log"},
+				{"report", ".report"}};
+			for (const auto& section : sections) {
+				std::string text;
+				std::string path = stem + section[1];
+				if (!ReadFile(path, &text))
+					continue;
+				if (!text.empty() && text.back() != '\n')
+					text += "\n";
+				text = BrowserSectionHeader(section[0]) + text;
+				ssize_t ignored = write(rawFd, text.data(), text.size());
+				(void)ignored;
+				unlink(path.c_str());
+			}
+			RemoveTree(profileDir);
+		}
+		if (step.sampleMemory) {
+			std::string text = BrowserSectionHeader("memory") + "samples="
+				+ std::to_string(memorySamples) + " last_bytes=" + std::to_string(memoryLast)
+				+ " peak_bytes=" + std::to_string(memoryPeak) + "\n";
+			ssize_t ignored = write(rawFd, text.data(), text.size());
+			(void)ignored;
 		}
 		close(rawFd);
 		entry.durationUs = end - entry.startUs;
@@ -479,6 +546,78 @@ Runner::_RunChild(const Step& step, const std::vector<std::string>& blockFlags)
 		if (!retry)
 			return entry;
 	}
+}
+
+
+int
+Runner::_StartHttpd(const std::string& stem, pid_t* httpd, std::string* note)
+{
+	// rb_httpd gets the engine's environment, not the overlay or JSC options: it is
+	// not the system under test. Its output goes to <stem>.httpd until the step ends.
+	std::string outPath = stem + ".httpd";
+	int outFd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (outFd < 0) {
+		*note = "cannot create " + outPath;
+		return -1;
+	}
+	std::vector<std::string> command = {fOptions.kitDir + "/rb_httpd", "--root",
+		fOptions.kitDir + "/pages", "--shim", fOptions.kitDir + "/pages/renkubench/shim.js",
+		"--log", stem + ".log", "--report", stem + ".report", "--port", "0"};
+	std::vector<std::string> environment = EnvironmentWith({});
+	std::vector<char*> envp;
+	for (std::string& variable : environment)
+		envp.push_back(&variable[0]);
+	envp.push_back(nullptr);
+	*httpd = Spawn(command, envp.data(), outFd, fOptions.tmpDir);
+	close(outFd);
+	if (*httpd < 0) {
+		*note = "rb_httpd: fork failed";
+		return -1;
+	}
+	_TrackChild(*httpd);
+	// Wait for "rb_httpd listening 127.0.0.1:<port>" (not timed; nothing else runs).
+	const char kListening[] = "rb_httpd listening 127.0.0.1:";
+	for (int64_t start = fPlatform.Now(); fPlatform.Now() - start < fOptions.httpdStartUs;) {
+		std::string text;
+		ReadFile(outPath, &text);
+		size_t at = text.find(kListening);
+		if (at != std::string::npos && text.find('\n', at) != std::string::npos)
+			return atoi(text.c_str() + at + sizeof(kListening) - 1);
+		int status;
+		if (waitpid(*httpd, &status, WNOHANG) == *httpd) {
+			_ForgetChild(*httpd);
+			*httpd = -1;
+			*note = "rb_httpd exited before listening: " + text.substr(0, 200);
+			return -1;
+		}
+		usleep(20000);
+	}
+	_StopHttpd(*httpd);
+	*httpd = -1;
+	*note = "rb_httpd did not start listening within "
+		+ std::to_string(fOptions.httpdStartUs / 1000000) + " s";
+	return -1;
+}
+
+
+void
+Runner::_StopHttpd(pid_t httpd)
+{
+	if (httpd <= 0)
+		return;
+	kill(httpd, SIGTERM);
+	int status;
+	for (int i = 0; i < 100; i++) {
+		if (waitpid(httpd, &status, WNOHANG) == httpd) {
+			_ForgetChild(httpd);
+			return;
+		}
+		usleep(20000);
+	}
+	kill(httpd, SIGKILL);
+	while (waitpid(httpd, &status, 0) < 0 && errno == EINTR) {
+	}
+	_ForgetChild(httpd);
 }
 
 
@@ -554,7 +693,13 @@ Runner::_MonitorLoop()
 			continue;
 		next = std::chrono::steady_clock::now() + tick;
 		int64_t deadline = fDeadline;
+		int32_t sampleTeam = 0;
+		if (fSampleTeam > 0 && ++fSampleTicks % std::max(1, fOptions.memoryEveryTicks) == 0)
+			sampleTeam = fSampleTeam;
 		lock.unlock();
+
+		// Committed memory of a browser child (SPEC §2.3), every memoryEveryTicks ticks.
+		int64_t memory = sampleTeam > 0 ? fPlatform.TeamMemoryBytes(sampleTeam) : -1;
 
 		// screen_blanker guard (quirk screen-blanker-stalls-drawing, SPEC §3.5).
 		std::vector<std::string> kills;
@@ -575,6 +720,11 @@ Runner::_MonitorLoop()
 		}
 
 		lock.lock();
+		if (memory >= 0 && sampleTeam == fSampleTeam) {
+			fMemorySamples++;
+			fMemoryLast = memory;
+			fMemoryPeak = std::max(fMemoryPeak, memory);
+		}
 		for (const std::string& kill : kills)
 			fBlankerKills.push_back(kill);
 		if (timedOut && fDeadline == deadline)

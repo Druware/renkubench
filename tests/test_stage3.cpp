@@ -230,13 +230,13 @@ SameTree(const rb::SettingsNode& a, const rb::SettingsNode& b)
 void
 TestManifests(const std::string& fixtures, const std::vector<rb::SuiteSpec>& suites)
 {
-	CHECK(suites.size() == 4);
+	CHECK(suites.size() == 5);
 	std::map<std::string, const rb::SuiteSpec*> byName;
 	for (const rb::SuiteSpec& suite : suites)
 		byName[suite.name] = &suite;
 	CHECK(byName.count("kernel") && byName.count("cpu") && byName.count("draw")
-		&& byName.count("compile"));
-	if (byName.size() != 4)
+		&& byName.count("compile") && byName.count("browser"));
+	if (byName.size() != 5)
 		return;
 	for (const rb::SuiteSpec& suite : suites) {
 		for (const rb::BenchSpec& bench : suite.benches)
@@ -262,6 +262,26 @@ TestManifests(const std::string& fixtures, const std::vector<rb::SuiteSpec>& sui
 		&& byName["compile"]->runnable);
 	CHECK(byName["compile"]->ClassOf("user_s") == "info"
 		&& byName["compile"]->ClassOf("wall_s") == "verdict");
+	// browser (SPEC §5.4.6): verdicts only for score, frames and the page load times.
+	const rb::SuiteSpec& browser = *byName["browser"];
+	CHECK(browser.runnable && browser.requiredCaps
+		== std::vector<std::string>({"desktop", "webkitlegacy"}));
+	for (const char* metric : {"score", "frames", "jetstream_in_depth_ms"})
+		CHECK(browser.ClassOf(metric) == "verdict");
+	for (const char* metric : {"score_delta", "iter_3_total_ms", "Air_score", "tests",
+			"worst_frame_ms", "duration_ms", "jetstream_in_depth_first_ms", "committed_mb",
+			"peak_committed_mb"})
+		CHECK(browser.ClassOf(metric) == "info");
+	for (const rb::BenchSpec& bench : browser.benches) {
+		CHECK(bench.httpd && bench.memory);
+		CHECK(bench.tiers.count("browser") == 1 && bench.tiers.count("smoke") == 1);
+		CHECK(bench.tiers.count("quick") == (bench.id == "jetstream22" ? 0u : 1u));
+		for (const auto& tier : bench.tiers) {
+			CHECK(tier.second.command.find("{kit}/wklrun --settings {profile} --timeout ") == 0
+				&& tier.second.command.find("http://127.0.0.1:{port}/") != std::string::npos);
+		}
+	}
+	CHECK(browser.benches.size() == 4);
 
 	// kit_items must equal kits/suite-items.txt (the build-time list).
 	std::string items;
@@ -283,7 +303,7 @@ TestManifests(const std::string& fixtures, const std::vector<rb::SuiteSpec>& sui
 		CHECK(listed == manifest);
 		compared++;
 	}
-	CHECK(compared == 4);
+	CHECK(compared == 5);
 
 #ifdef __HAIKU__
 	// The test-only reader must agree with libroot on every shipped manifest.

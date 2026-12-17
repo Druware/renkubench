@@ -103,7 +103,7 @@ BuildPlan(const std::vector<SuiteSpec>& suites, const PlanOptions& options,
 {
 	const std::vector<std::string>& tiers = KnownTiers();
 	if (std::find(tiers.begin(), tiers.end(), options.tier) == tiers.end()) {
-		*error = "unknown tier '" + options.tier + "' (smoke, quick or full)";
+		*error = "unknown tier '" + options.tier + "' (smoke, quick, full or browser)";
 		return false;
 	}
 
@@ -159,6 +159,8 @@ BuildPlan(const std::vector<SuiteSpec>& suites, const PlanOptions& options,
 				step.processes = bench->processes;
 				step.parallel = bench->parallel == 0 ? std::max(1, options.cpuCount)
 					: bench->parallel;
+				step.httpd = bench->httpd;
+				step.sampleMemory = bench->memory;
 				std::string reason = SkipReason(suite, *bench, options, &step.argv);
 				if (!reason.empty()) {
 					step.kind = StepKind::kSkip;

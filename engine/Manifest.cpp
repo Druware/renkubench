@@ -29,7 +29,7 @@ ParsePositive(const std::string& text)
 const std::vector<std::string>&
 KnownTiers()
 {
-	static const std::vector<std::string> tiers = {"smoke", "quick", "full"};
+	static const std::vector<std::string> tiers = {"smoke", "quick", "full", "browser"};
 	return tiers;
 }
 
@@ -113,6 +113,13 @@ SuiteFromTree(const SettingsNode& root, SuiteSpec* suite, std::string* error)
 		}
 		if (const SettingsNode* needs = node.Find("requires"))
 			bench.requiredCaps = needs->values;
+		std::string httpd = node.Value("httpd", "no"), memory = node.Value("memory", "no");
+		if ((httpd != "yes" && httpd != "no") || (memory != "yes" && memory != "no")) {
+			*error = suite->name + "/" + bench.id + ": httpd and memory must be yes or no";
+			return false;
+		}
+		bench.httpd = httpd == "yes";
+		bench.memory = memory == "yes";
 		for (const SettingsNode& child : node.children) {
 			if (std::find(tiers.begin(), tiers.end(), child.name) == tiers.end())
 				continue;

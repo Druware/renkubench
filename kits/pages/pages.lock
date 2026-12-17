@@ -1,0 +1,6 @@
+# Page kit sources (SPEC §5.4.6): one line per upstream component, fetched by fetch-pages.sh.
+# <directory in the page kit> <repository> <commit> <sha256 of the GitHub archive of that commit>
+# Speedometer 3.1: branch release/3.1 of WebKit/Speedometer (the repository has no tags).
+# JetStream 2.2: branch JetStream2.2 of WebKit/JetStream (no tags either).
+Speedometer3.1	https://github.com/WebKit/Speedometer	1386415be8fef2f6b6bbdbe1828872471c5d802a	cfefa818d7789ed2f2b9f3f1bf608cc35e4e8241489eef47049296ce92791313
+JetStream2.2	https://github.com/WebKit/JetStream	332d8ee1e4d5c40d9492c56f6865e64a9525ee9f	d81329a7558faa9f7357e2956b3dfcb3028999da1ba14b696f3626d0e30d4281

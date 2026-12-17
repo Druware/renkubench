@@ -5,3 +5,4 @@ kernel   syscall_time syscallbenchTest ctxbenchTest forkbenchTest execbenchTest
 cpu      libroot_bench memspeed_wall
 draw     AlphaCompositeBenchmark AlphaCompositeExactTest Benchmark ipcbench
 compile  compile_bench.sh sqlite3.c sqlite3.h
+browser  wklrun rb_httpd pages.sha256

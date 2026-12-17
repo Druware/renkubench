@@ -4,7 +4,10 @@
  *
  * During a timed step the engine only waits in waitpid() and the monitor
  * thread wakes every tick (2 s) to list teams (screen_blanker guard) and
- * enforce the step timeout. Foreign-team checks, idle checks, crash checks
+ * enforce the step timeout; for steps with sampleMemory it also reads the
+ * child's committed memory every memoryEveryTicks ticks (10 s, SPEC §2.3).
+ * Browser steps (Step::httpd) get rb_httpd as a second child for each
+ * attempt, started and stopped outside the timed window (SPEC §5.4.6). Foreign-team checks, idle checks, crash checks
  * and ledger writes happen before or after the timed window.
  */
 #ifndef RENKUBENCH_RUNNER_H
@@ -47,6 +50,9 @@ struct RunnerOptions {
 	int maxAttempts = 3;
 	int64_t monitorTickUs = 2000000;
 	std::vector<std::string> childEnv;	///< "NAME=value" overrides for children (overlay)
+	std::string kitDir;					///< rb_httpd and pages/ for browser steps
+	int memoryEveryTicks = 5;			///< memory samples every 5 ticks (10 s)
+	int64_t httpdStartUs = 5000000;		///< rb_httpd must be listening within this
 };
 
 /** @brief Runs steps; one instance per run. */
@@ -87,6 +93,10 @@ public:
 
 private:
 	LedgerEntry _RunChild(const Step& step, const std::vector<std::string>& blockFlags);
+	/** @brief Starts rb_httpd for a browser step; its port, or -1 with @p note set. */
+	int _StartHttpd(const std::string& stem, pid_t* httpd, std::string* note);
+	/** @brief Stops rb_httpd (SIGTERM, then SIGKILL after 2 s) and waits for it. */
+	void _StopHttpd(pid_t httpd);
 	LedgerEntry _IdleCheck(const Step& step);
 	void _Ledger(const LedgerEntry& entry);
 	void _MonitorLoop();
@@ -105,6 +115,11 @@ private:
 	int64_t fDeadline = 0;			///< guarded by fLock
 	bool fTimedOut = false;			///< guarded by fLock
 	std::vector<std::string> fBlankerKills;	///< guarded by fLock
+	int32_t fSampleTeam = 0;		///< guarded by fLock: team whose memory is sampled
+	int fSampleTicks = 0;			///< guarded by fLock
+	int fMemorySamples = 0;			///< guarded by fLock
+	int64_t fMemoryLast = -1;		///< guarded by fLock
+	int64_t fMemoryPeak = -1;		///< guarded by fLock
 
 	void _TrackChild(int child);
 	void _ForgetChild(int child);

@@ -164,6 +164,8 @@ LoadSchema2(const std::string& dir, const LoadOptions& options, RunData* run,
 	// Overlay runs: the libraries the children really mapped are part of the
 	// identity (SPEC §7.4 overlay_libs), on both sides.
 	run->mode = json.String("mode", "image");
+	if (const JsonValue* browser = json.Get("browser"))
+		run->browser = browser->String("fingerprint");
 	if (const JsonValue* overlay = json.Get("overlay")) {
 		if (const JsonValue* libraries = overlay->Get("libraries")) {
 			for (const JsonValue& library : libraries->array) {

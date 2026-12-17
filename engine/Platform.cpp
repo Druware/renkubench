@@ -65,6 +65,14 @@ Platform::KillTeam(int32_t id)
 }
 
 
+int64_t
+Platform::TeamMemoryBytes(int32_t id)
+{
+	(void)id;
+	return -1;
+}
+
+
 std::string
 Platform::SyslogPath()
 {

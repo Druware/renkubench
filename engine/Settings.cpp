@@ -40,7 +40,7 @@ Settings::KnownKeys()
 	static const std::vector<std::string> keys = {
 		"machine_name", "environment", "hypervisor", "acceleration", "notes",
 		"quirks", "run_root", "lock", "foreign", "identity_extra", "ntp_server",
-		"limits.sentinel_drift_max", "limits.idle_min_pct",
+		"limits.sentinel_drift_max", "limits.idle_min_pct", "browser.jsc_env",
 	};
 	return keys;
 }
@@ -55,8 +55,8 @@ Settings::FromMap(const SettingsMap& map)
 		if (std::find(known.begin(), known.end(), entry.first) != known.end()) {
 			settings.fValues[entry.first] = entry.second;
 			settings.fFromFile[entry.first] = entry.second;
-		} else if (entry.first != "limits") {
-			// "limits" itself is only the section holding the limits.* keys.
+		} else if (entry.first != "limits" && entry.first != "browser") {
+			// "limits" and "browser" themselves are only sections holding their keys.
 			settings.fUnknown.push_back(entry.first);
 		}
 	}

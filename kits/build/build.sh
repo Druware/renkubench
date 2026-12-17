@@ -19,7 +19,8 @@
 #                           if it exists). Each listed item must differ; an identical one fails the
 #                           check as a stale entry. All other items must be byte-identical.
 #   RB_OUT                  output directory (default <repo>/out/<arch>)
-#   RB_CACHE                download cache for the sqlite amalgamation (default <repo>/out/cache)
+#   RB_CACHE                download cache for the sqlite amalgamation, the page kit archives
+#                           and the haikuwebkit packages (default <repo>/out/cache)
 #   RB_PKG_REVISION         package revision (default 1)
 # Results in RB_OUT: renkubench-<version>-<revision>-<arch>.hpkg, kit/, RenkuBench,
 # renkubench_tests, build.log, kit-compare.txt (if RB_REFERENCE_KIT_SHA256 is set).
@@ -52,6 +53,25 @@ if [ "$(sha256_of "$CACHE/sqlite3.c" 2>/dev/null)" != "$SQLITE_C_SHA256" ] \
 	[ "$(sha256_of "$CACHE/sqlite3.h")" = "$SQLITE_H_SHA256" ] || { echo "sqlite3.h sha256 mismatch"; exit 1; }
 fi
 
+# Browser page kit (SPEC §5.4.6): upstream archives at the commits pinned in kits/pages/pages.lock,
+# checked against their sha256, plus renkubench's pages, NOTICE and LICENSES. fetch-pages.sh runs
+# check-notice.sh, so a page kit whose NOTICE does not cover it stops the build here.
+"$REPO/kits/pages/fetch-pages.sh" "$CACHE/pages" "$CACHE/pagekit"
+
+# haikuwebkit and haikuwebkit_devel for wklrun, pinned in kits/build/webkit.lock.
+mkdir -p "$CACHE/webkit"
+WEBKIT_PACKAGES=()
+while read -r arch file url sha256; do
+	case "$arch" in ''|'#'*) continue ;; esac
+	[ "$arch" = "$ARCH" ] || continue
+	if [ "$(sha256_of "$CACHE/webkit/$file" 2>/dev/null)" != "$sha256" ]; then
+		curl -fsSL -o "$CACHE/webkit/$file.part" "$url"
+		mv "$CACHE/webkit/$file.part" "$CACHE/webkit/$file"
+	fi
+	[ "$(sha256_of "$CACHE/webkit/$file")" = "$sha256" ] || { echo "$file sha256 mismatch (webkit.lock)"; exit 1; }
+	WEBKIT_PACKAGES+=("$file")
+done < "$REPO/kits/build/webkit.lock"
+
 if docker container inspect "$C" > /dev/null 2>&1; then
 	docker start "$C" > /dev/null
 else
@@ -62,11 +82,18 @@ fi
 # from adding ._ files and extended attribute headers.
 docker exec "$C" bash -c "rm -rf '$W/src' '$W/app' '$W/build' '$W/inputs' && mkdir -p '$W/src' '$W/app' '$W/build' '$W/inputs'"
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO/kits/src" -cf - . | docker exec -i "$C" tar -C "$W/src" -xf -
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO" -cf - Makefile VERSION LICENSE NOTICE engine cli tests kits/package kits/suites kits/suite-items.txt \
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO" -cf - Makefile VERSION LICENSE NOTICE engine cli tests kits/package kits/suites kits/suite-items.txt kits/pages/pages.lock \
 	| docker exec -i "$C" tar -C "$W/app" -xf -
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO/kits/build" -cf - kit-container.sh kit-ids.sh "toolchain-$ARCH.sh" \
 	| docker exec -i "$C" tar -C "$W/build" -xf -
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$CACHE" -cf - sqlite3.c sqlite3.h | docker exec -i "$C" tar -C "$W/inputs" -xf -
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$CACHE" -cf - pagekit | docker exec -i "$C" tar -C "$W/inputs" -xf -
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$REPO/kits" -cf - pages/check-notice.sh | docker exec -i "$C" tar -C "$W/build" -xf -
+if [ ${#WEBKIT_PACKAGES[@]} -gt 0 ]; then
+	docker exec "$C" mkdir -p "$W/inputs/webkit"
+	COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$CACHE/webkit" -cf - "${WEBKIT_PACKAGES[@]}" \
+		| docker exec -i "$C" tar -C "$W/inputs/webkit" -xf -
+fi
 if [ -n "${RB_ALPHA_SRC:-}" ]; then
 	docker exec "$C" mkdir -p "$W/src/alpha_composite"
 	COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$RB_ALPHA_SRC" -cf - AlphaCompositeBenchmark.cpp AlphaCompositeExactTest.cpp \

@@ -21,3 +21,15 @@ The renkubench package bundles third-party content in its kit. Each item keeps i
 
 3. SQLite amalgamation 3.55.0 (kit: sqlite3.c, sqlite3.h), public domain.
    https://sqlite.org/2026/sqlite-amalgamation-3550000.zip
+
+4. Browser page kit (kit/pages; SPEC §5.4.6): Speedometer 3.1 and JetStream 2.2, unmodified
+   from their upstream repositories at pinned commits, plus renkubench's own pages (MIT). The
+   page kit is an aggregate of separately licensed files, served to the browser and not linked
+   with renkubench. It includes files under BSD-2-Clause, BSD-3-Clause, MIT, Apache-2.0,
+   GPL-2.0, LGPL-2.0/2.1 and MPL-1.1 (JetStream's Octane, SunSpider and wasm tests), all in
+   source form. Per-component and per-file details, sources and commits: kit/pages/NOTICE
+   (kits/pages/NOTICE in the repository); license texts: kit/pages/LICENSES.
+   https://github.com/WebKit/Speedometer, https://github.com/WebKit/JetStream
+
+5. wklrun links WebKitLegacy from the system's haikuwebkit package (not bundled); it is built
+   against haikuwebkit_devel (LGPL-2.0/2.1, BSD; https://www.webkit.org/).

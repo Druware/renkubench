@@ -1,0 +1,110 @@
+renkubench browser page kit: NOTICE
+
+The page kit (kit/pages in the renkubench package) is an aggregate of separately licensed
+files. It is served to the browser on the machine under test by rb_httpd and is not linked with
+renkubench; renkubench itself keeps its own license (MIT). Each component below keeps its own
+terms. Full license texts are in LICENSES/ and, where upstream ships them, inside the component
+directory. The upstream trees are bundled unmodified at the listed commits, including their
+sources, so every file under a copyleft license below is present in its source form.
+
+This file is read by check-notice.sh: every top-level directory of the page kit needs a
+"Component:" entry, every "License-Files:" path must exist, and every file whose text names a
+copyleft license (GPL, LGPL, Library GPL, MPL) needs a "Path:" entry. The package build refuses
+a page kit that fails the check. This is a reading of the file headers, not legal advice.
+
+======================================================================================
+
+Component: Speedometer3.1
+Name: Speedometer 3.1
+Version: 3.1 (branch release/3.1; the repository has no tags)
+Source: https://github.com/WebKit/Speedometer
+Commit: 1386415be8fef2f6b6bbdbe1828872471c5d802a
+License: BSD-2-Clause (harness)
+Copyright: 2013-2024 Apple Inc., 2017-2024 Google Inc., 2022-2024 Mozilla Corporation, 2023-2024 Microsoft Corporation
+License-Files: Speedometer3.1/LICENSE LICENSES/BSD-2-Clause.txt
+Includes: workloads under resources/ that bundle third-party code with their own headers and
+  license files: TodoMVC (MIT, resources/todomvc/license.md), React, Preact, Vue, Svelte,
+  Angular (dist/3rdpartylicenses.txt), Lit, jQuery, Backbone, Underscore, Handlebars, nanoid,
+  Chart.js, D3 and react-stockcharts, CodeMirror, Tiptap, Next.js, Nuxt, Modernizr (MIT,
+  BSD-3-Clause; headers "@license MIT", "@license React", "@license Angular"); Adobe Spectrum CSS in the big-dom stylesheets (Apache-2.0, header in each file);
+  resources/perf.webkit.org (copied from WebKit; one file carries Apple's header, the others
+  none, so the repository LICENSE above applies). Licenses found: MIT, BSD-2-Clause,
+  BSD-3-Clause, Apache-2.0.
+License-Files: Speedometer3.1/resources/todomvc/license.md LICENSES/MIT.txt LICENSES/BSD-3-Clause.txt LICENSES/Apache-2.0.txt
+
+--------------------------------------------------------------------------------------
+
+Component: JetStream2.2
+Name: JetStream 2.2
+Version: 2.2 (branch JetStream2.2; the repository has no tags)
+Source: https://github.com/WebKit/JetStream
+Commit: 332d8ee1e4d5c40d9492c56f6865e64a9525ee9f
+License: BSD-2-Clause (driver and Apple-authored tests; header in JetStreamDriver.js)
+Copyright: 2017-2024 Apple Inc. and the authors named in each file
+License-Files: LICENSES/BSD-2-Clause.txt
+Includes: tests from Octane, SunSpider, ARES-6, cdjs, RexBench, WSL, SeaMonster, simple,
+  web-tooling-benchmark (BSD-3-Clause, V8 project, plus the MIT and other libraries listed in
+  web-tooling-benchmark/LICENSE), wasm. Licenses found: BSD-2-Clause, BSD-3-Clause, MIT,
+  Apache-2.0 (Octane/typescript*.js, Octane/code-first-load.js, simple/hash-map.js), and the
+  copyleft files listed one by one below.
+License-Files: JetStream2.2/web-tooling-benchmark/LICENSE LICENSES/BSD-3-Clause.txt LICENSES/MIT.txt LICENSES/Apache-2.0.txt
+
+Path: JetStream2.2/Octane/gbemu-part1.js
+Path: JetStream2.2/Octane/gbemu-part2.js
+License: GPL-2.0-only (Game Boy emulator, adapted for Octane by Google; header in the files)
+License-Files: LICENSES/GPL-2.0-only.txt
+
+Path: JetStream2.2/Octane/box2d.js
+Path: JetStream2.2/Octane/deltablue.js
+Path: JetStream2.2/Octane/pdfjs.js
+License: GPL-2.0-or-later (header in each file; the GPL-2.0 text applies)
+License-Files: LICENSES/GPL-2.0-only.txt
+
+Path: JetStream2.2/SunSpider/date-format-xparb.js
+Path: JetStream2.2/worker/bomb-subtests/date-format-xparb.js
+License: LGPL-2.1-only (header in the files)
+License-Files: LICENSES/LGPL-2.1-only.txt
+
+Path: JetStream2.2/wasm/HashSet.cpp
+License: LGPL-2.0-or-later (WebKit HashSet; header in the file). HashSet.js and HashSet.wasm
+  in the same directory are compiled from it; HashSet.cpp is their source.
+License-Files: LICENSES/LGPL-2.0-or-later.txt
+
+Path: JetStream2.2/SunSpider/base64.js
+Path: JetStream2.2/worker/bomb-subtests/string-base64.js
+License: MPL-1.1 (chosen from the MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later tri-license
+  in the header)
+License-Files: LICENSES/MPL-1.1.txt
+
+Path: JetStream2.2/SeaMonster/sjlc.js
+License: BSD-2-Clause (chosen from "BSD license or GNU GPL, version 2.0" in the header)
+License-Files: LICENSES/BSD-2-Clause.txt
+
+Path: JetStream2.2/web-tooling-benchmark/browser.js
+Path: JetStream2.2/web-tooling-benchmark/cli.js
+License: BSD-3-Clause and the bundled libraries' licenses (web-tooling-benchmark/LICENSE). The
+  word "GNU Lesser General Public License" appears only inside a bundled MooTools string that
+  credits Base.js as an inspiration; the bundled MooTools code is MIT-style. Listed here
+  because the check flags the text.
+License-Files: JetStream2.2/web-tooling-benchmark/LICENSE
+
+(SunSpider/string-unpack-code.js and its worker copy: jQuery code, "dual licensed under the MIT
+and GPL licenses"; used under MIT, LICENSES/MIT.txt.)
+
+--------------------------------------------------------------------------------------
+
+Component: renkubench
+Name: renkubench pages: scroll.html, pageload.html, shim.js
+Version: as in the renkubench package
+Source: https://github.com/Druware/renkubench (kits/pages/renkubench)
+License: MIT
+Copyright: 2026 Druware
+License-Files: LICENSES/MIT.txt
+
+--------------------------------------------------------------------------------------
+
+Component: LICENSES
+Name: license texts (SPDX license-list-data v3.29.0, text/)
+Source: https://github.com/spdx/license-list-data
+License: the texts themselves
+License-Files: LICENSES/GPL-2.0-only.txt LICENSES/LGPL-2.1-only.txt LICENSES/LGPL-2.0-or-later.txt LICENSES/MPL-1.1.txt LICENSES/Apache-2.0.txt LICENSES/MIT.txt LICENSES/BSD-2-Clause.txt LICENSES/BSD-3-Clause.txt

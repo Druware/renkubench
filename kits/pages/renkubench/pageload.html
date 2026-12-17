@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+ pageload.html: the browser suite's pageload bench (SPEC §5.4.6). Loads each pinned local page
+ of the page kit into a full-window iframe, `loads` times in a row (default 5, URL parameter
+ ?loads=N), and measures from setting the iframe's src to its load event with
+ performance.now(). Each load gets a fresh query string, so the document itself is fetched
+ again; its subresources may come from the cache. Nothing is sent while loads are timed: the
+ results go to /__log ("PAGELOAD <page> <load index> <ms>", then "PAGELOAD-END") after the last
+ load, and the title becomes "RB-DONE pageload" so wklrun can exit.
+
+ MIT License
+
+ Copyright (c) 2026 Druware
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+ and associated documentation files (the "Software"), to deal in the Software without
+ restriction, including without limitation the rights to use, copy, modify, merge, publish,
+ distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+ Software is furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+ BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-->
+<meta charset=utf-8><title>pageload</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
+<iframe id=f></iframe>
+<script>
+// Pinned pages (static documents, no scripts of their own): name, path in the page kit.
+var pages = [
+	['jetstream_in_depth', '/JetStream2.2/in-depth.html'],
+	['speedometer_about', '/Speedometer3.1/about.html'],
+	['gutenberg_longtext', '/Speedometer3.1/resources/editors/assets/longtext.html']
+];
+var loads = parseInt((/[?&]loads=(\d+)/.exec(location.search) || [0, '5'])[1], 10);
+var frame = document.getElementById('f');
+var results = [];
+var page = 0, load = 0, start = 0;
+
+function send(message, delay) {
+	setTimeout(function() {
+		(new Image()).src = '/__log?m=' + encodeURIComponent(message) + '&r=' + Math.random();
+	}, delay);
+}
+
+function next() {
+	if (page >= pages.length) {
+		// Report after the last load, 50 ms apart, then signal completion.
+		for (var i = 0; i < results.length; i++)
+			send(results[i], i * 50);
+		send('PAGELOAD-END ' + results.length, results.length * 50);
+		setTimeout(function() { document.title = 'RB-DONE pageload'; },
+			results.length * 50 + 1000);
+		return;
+	}
+	start = performance.now();
+	frame.src = pages[page][1] + '?rb=' + load + '-' + Date.now();
+}
+
+frame.onload = function() {
+	if (start === 0)
+		return;
+	var ms = performance.now() - start;
+	start = 0;
+	results.push('PAGELOAD ' + pages[page][0] + ' ' + load + ' ' + ms.toFixed(1));
+	if (++load >= loads) {
+		load = 0;
+		page++;
+	}
+	setTimeout(next, 200);
+};
+
+// Let the window settle before the first load.
+setTimeout(next, 1000);
+</script>

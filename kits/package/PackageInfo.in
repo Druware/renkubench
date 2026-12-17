@@ -9,10 +9,18 @@ copyrights		{
 	"2026 Druware"
 	"2005 Axel Dörfler"
 	"2008-2009 Stephan Aßmus"
+	"2013-2024 Apple Inc., Google Inc., Mozilla Corporation, Microsoft Corporation (Speedometer 3.1, JetStream 2.2 page kit)"
 }
 licenses		{
 	"MIT"
 	"Public Domain"
+	"BSD (2-clause)"
+	"BSD (3-clause)"
+	"Apache v2"
+	"GNU GPL v2"
+	"GNU LGPL v2"
+	"GNU LGPL v2.1"
+	"MPL v1.1"
 }
 provides		{
 	renkubench = @VERSION@-@REVISION@

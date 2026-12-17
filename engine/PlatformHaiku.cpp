@@ -67,6 +67,22 @@ HaikuPlatform::KillTeam(int32_t id)
 }
 
 
+int64_t
+HaikuPlatform::TeamMemoryBytes(int32_t id)
+{
+	// Committed memory as listarea's "alloc." column (perf780's mem.py): ram_size of every area.
+	area_info info;
+	ssize_t cookie = 0;
+	int64_t total = 0;
+	bool any = false;
+	while (get_next_area_info(id, &cookie, &info) == B_OK) {
+		total += info.ram_size;
+		any = true;
+	}
+	return any ? total : -1;
+}
+
+
 std::string
 HaikuPlatform::BootId()
 {

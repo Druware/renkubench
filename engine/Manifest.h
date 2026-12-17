@@ -21,13 +21,21 @@
  *         parallel   1         # N copies at once per rep, or "ncpu" (SPEC §5.4.4); the
  *                              # step lasts from the first spawn to the last exit; {i} in
  *                              # the command is the copy number 1..N
- *         requires   7z        # capabilities this bench needs: desktop, compiler, 7z
+ *         requires   7z        # capabilities this bench needs: desktop, compiler, 7z,
+ *                              # webkitlegacy
+ *         httpd      no        # yes: rb_httpd serves the page kit during each rep
+ *                              # (SPEC §5.4.6); {port} in the command is its port and
+ *                              # {profile} a fresh browser settings directory
+ *         memory     no        # yes: the monitor samples the child's committed memory
+ *                              # every 10 s (SPEC §2.3)
  *         quick { reps 3; command "{kit}/forkbenchTest 200 0" }
  *         full  { reps 3; command "{kit}/forkbenchTest 500 0" }
  *     }
  *
  * A bench without a block for a tier is not run in that tier. Commands are
- * split at spaces (no shell); `{kit}` and `{tmp}` are substituted.
+ * split at spaces (no shell); `{kit}` and `{tmp}` are substituted. Tiers:
+ * smoke, quick, full and browser (SPEC §5.3; only the browser suite has
+ * browser blocks).
  */
 #ifndef RENKUBENCH_MANIFEST_H
 #define RENKUBENCH_MANIFEST_H
@@ -58,6 +66,8 @@ struct BenchSpec {
 	int processes = 1;
 	int parallel = 1;			///< 0 = one copy per CPU ("ncpu")
 	std::vector<std::string> requiredCaps;	///< bench "requires": capabilities
+	bool httpd = false;			///< rb_httpd serves the page kit during each rep
+	bool memory = false;		///< sample the child's committed memory (monitor)
 	std::map<std::string, TierSpec> tiers;
 };
 

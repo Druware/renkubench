@@ -14,6 +14,7 @@
 #include "Commands.h"
 #include "Campaign.h"
 #include "Boot.h"
+#include "Browser.h"
 #include "Manifest.h"
 #include "Ntp.h"
 #include "Parsers.h"
@@ -451,6 +452,15 @@ public:
 
 	std::string SyslogPath() override { return syslog; }
 	std::string syslog = "/nonexistent/syslog";
+
+	// Browser steps: committed memory of the sampled child (SPEC §2.3).
+	int64_t memoryBytes = -1;
+	int memoryReads = 0;
+	int64_t TeamMemoryBytes(int32_t) override
+	{
+		memoryReads++;
+		return memoryBytes;
+	}
 
 	// No real network in the tests: a scripted NTP server whose clock runs
 	// clockFactor times as fast as Now() (SPEC §6.2 tests).
@@ -1406,6 +1416,160 @@ TestRunBootStamp()
 	CHECK(RunJson(fixture).find("\"stamp\":\"stale\"") != std::string::npos);
 }
 
+
+
+// ---- stage 6: browser steps ----
+
+/** @brief A browser-like suite: one bench served by (fake) rb_httpd, memory sampled. */
+rb::SuiteSpec
+BrowserSuite()
+{
+	rb::SettingsNode root;
+	root.children = {
+		Node("name", {"browser"}),
+		Node("version", {"1"}),
+		Node("requires", {"desktop", "webkitlegacy"}),
+		Node("kit_items", {"wklrun", "rb_httpd", "pages.sha256"}),
+		Node("metric_class", {}, {Node("committed_mb", {"info"}),
+			Node("peak_committed_mb", {"info"}), Node("iter_*", {"info"})}),
+		Node("bench", {"speedometer31"}, {Node("parser", {"speedometer"}),
+			Node("timeout_s", {"60"}), Node("httpd", {"yes"}), Node("memory", {"yes"}),
+			TierNode("quick", 2, "{kit}/wklrun --settings {profile} --timeout 50 "
+				"http://127.0.0.1:{port}/Speedometer3.1/?startAutomatically")}),
+	};
+	rb::SuiteSpec suite;
+	std::string error;
+	CHECK(rb::SuiteFromTree(root, &suite, &error));
+	return suite;
+}
+
+
+void
+TestRunBrowser(const std::string& fixtures)
+{
+	FakeKit kit;
+	std::string pages = kit.kit + "/pages";
+	rb::MakeDirectories(pages + "/renkubench");
+	std::string sample;
+	CHECK(rb::ReadFile(fixtures + "/browser/speedometer-perf780.txt", &sample));
+	size_t log = sample.find("==== log\n") + 9;
+	rb::WriteFile(pages + "/canned.log", sample.substr(log, sample.find("==== memory") - log));
+	// rb_httpd stand-in: the real one's start line, the canned shim log, its exit line on TERM.
+	WriteScript(kit.kit + "/rb_httpd",
+		"while [ $# -gt 1 ]; do case $1 in --log) log=$2;; --root) root=$2;; esac; shift 2; done\n"
+		"[ -n \"$RB_FAKE_NOLISTEN\" ] && exec sleep 30\n"
+		"cp \"$root/canned.log\" \"$log\"\n"
+		"trap 'echo \"rb_httpd served 7 request(s), 0 missing\"; exit 0' TERM\n"
+		"echo 'rb_httpd listening 127.0.0.1:4242'\n"
+		"sleep 30 & wait $!\n");
+	// wklrun stand-in: needs its profile directory, shows the URL and the JSC option.
+	WriteScript(kit.kit + "/wklrun",
+		"[ \"$1\" = --settings ] && [ -d \"$2\" ] || { echo \"no profile dir: $2\"; exit 9; }\n"
+		"echo \"wklrun start $5 jsc=$JSC_useDFGJIT profile=$2 entries=$(ls -A \"$2\" | wc -l)\"\n"
+		"touch \"$2/cookies\" \"" + kit.root + "/profile-$(basename \"$2\")\"\n"
+		"sleep 0.3\n"
+		"echo 'wklrun done speedometer'\n");
+	rb::WriteFile(kit.root + "/libWebKitLegacy.so.1", "webkit-v1");
+	rb::WriteFile(kit.kit + "/kit.sha256", "1111  forkbenchTest\n2222  rb_sentinel\n"
+		"3333  syscall_time\n4444  pages.sha256\n5555  rb_httpd\n6666  wklrun\n");
+	kit.suites.push_back(BrowserSuite());
+
+	RunFixture fixture(kit);
+	fixture.context.facts.Add("desktop", "up");
+	fixture.context.facts.Add("cap.webkitlegacy", kit.root + "/libWebKitLegacy.so.1");
+	fixture.context.facts.Add("cap.javascriptcore", "absent");
+	fixture.context.runnerTuning.memoryEveryTicks = 1;
+	fixture.platform.memoryBytes = 123 * 1048576LL;
+	rb::SettingsMap map = {{"machine_name", "test box"}, {"run_root", kit.root + "/root"},
+		{"lock", kit.root + "/bench.lock"}, {"browser.jsc_env", "JSC_useDFGJIT=0"}};
+	fixture.context.settings = rb::Settings::FromMap(map);
+	CHECK(fixture.context.settings.UnknownKeys().empty());
+	CHECK(fixture.Run(Request({"browser"})) == rb::kExitOk);
+
+	std::vector<std::string> rows = fixture.Lines("results.jsonl");
+	CHECK(Count(rows, "\"suite\":\"browser\"") == 2 * 14);
+	CHECK(Count(rows, "\"metric\":\"score\",\"value\":7.863964512814668,\"unit\":\"runs/min\","
+		"\"better\":\"higher\",\"class\":\"verdict\"") == 2);
+	CHECK(Count(rows, "\"metric\":\"committed_mb\",\"value\":123,\"unit\":\"MB\",\"better\":"
+		"\"lower\",\"class\":\"info\"") == 2);
+	CHECK(fixture.platform.memoryReads >= 2);
+	std::string raw;
+	CHECK(rb::ReadFile(fixture.RunDir() + "/raw/004-speedometer31-1.txt", &raw));
+	CHECK(raw.find("wklrun start http://127.0.0.1:4242/Speedometer3.1/?startAutomatically "
+		"jsc=0 profile=" + fixture.RunDir() + "/tmp/profile-004-speedometer31-1") == 0);
+	// Each rep gets its own empty profile directory (no state carried over).
+	std::string raw2;
+	CHECK(rb::ReadFile(fixture.RunDir() + "/raw/005-speedometer31-2.txt", &raw2));
+	CHECK(raw.find(" entries=") != std::string::npos && raw2.find(" entries=") != std::string::npos);
+	CHECK(std::stoi(raw.substr(raw.find(" entries=") + 9)) == 0
+		&& std::stoi(raw2.substr(raw2.find(" entries=") + 9)) == 0);
+	struct stat info;
+	CHECK(stat((kit.root + "/profile-profile-004-speedometer31-1").c_str(), &info) == 0
+		&& stat((kit.root + "/profile-profile-005-speedometer31-2").c_str(), &info) == 0);
+	CHECK(raw.find("==== rb_httpd\nrb_httpd listening 127.0.0.1:4242\n"
+		"rb_httpd served 7 request(s), 0 missing\n==== log\n") != std::string::npos);
+	CHECK(raw.find("\n==== memory\nsamples=") != std::string::npos
+		&& raw.find(" last_bytes=128974848 peak_bytes=128974848\n") != std::string::npos);
+	// Side files merged and removed; the profile directory removed after the step.
+	for (const std::string& name : rb::ListNames(fixture.RunDir() + "/raw"))
+		CHECK(name.size() > 4 && name.compare(name.size() - 4, 4, ".txt") == 0);
+	// Fingerprint and identity in run.json.
+	std::string json = RunJson(fixture);
+	CHECK(json.find("\"browser\":{\"fingerprint\":\"engine=webkitlegacy jit=jit "
+		"jsc_env=JSC_useDFGJIT=0 served_from=rb_httpd-loopback\"") != std::string::npos);
+	CHECK(json.find("\"identity." + kit.root + "/libWebKitLegacy.so.1\"") != std::string::npos);
+	rb::RunData first;
+	std::string error;
+	CHECK(rb::LoadRun(fixture.RunDir(), rb::LoadOptions(), &first, &error));
+	rename(fixture.RunDir().c_str(), (kit.root + "/run1").c_str());
+
+	// Other JSC options: browser rows are not comparable (SPEC §8.6).
+	map["browser.jsc_env"] = "JSC_useDFGJIT=1";
+	fixture.context.settings = rb::Settings::FromMap(map);
+	CHECK(fixture.Run(Request({"browser"})) == rb::kExitOk);
+	rb::RunData second;
+	CHECK(rb::LoadRun(fixture.RunDir(), rb::LoadOptions(), &second, &error));
+	rb::LoadRun(kit.root + "/run1", rb::LoadOptions(), &first, &error);
+	CHECK(!first.browser.empty() && first.browser != second.browser);
+	first.side = "A";
+	second.side = "B";
+	rb::CompareOptions options;
+	rb::Comparison comparison = rb::Compare({&first}, {&second}, options);
+	bool refused = false;
+	for (const rb::SuiteResult& suite : comparison.suites)
+		refused = refused || (suite.name == "browser" && suite.refusal.find("INCOMPARABLE: browser") == 0);
+	CHECK(refused);
+	rb::RemoveTree(fixture.runs);
+
+	// A setting that is not a JSC option is refused before anything runs.
+	map["browser.jsc_env"] = "LD_PRELOAD=/x.so";
+	fixture.context.settings = rb::Settings::FromMap(map);
+	CHECK(fixture.Run(Request({"browser"})) != rb::kExitOk);
+	CHECK(fixture.Output().find("not a JSC option") != std::string::npos);
+	rb::RemoveTree(fixture.runs);
+	map.erase("browser.jsc_env");
+	fixture.context.settings = rb::Settings::FromMap(map);
+
+	// rb_httpd that never listens: the step has no data, nothing hangs.
+	fixture.context.runnerTuning.httpdStartUs = 300000;
+	setenv("RB_FAKE_NOLISTEN", "1", 1);
+	CHECK(fixture.Run(Request({"browser"})) == rb::kExitOk);
+	unsetenv("RB_FAKE_NOLISTEN");
+	rows = fixture.Lines("results.jsonl");
+	CHECK(Count(rows, "\"metric\":\"no_data\"") == 2 && Count(rows, "\"metric\":\"score\"") == 0);
+	CHECK(Count(fixture.Lines("ledger.tsv"), "rb_httpd did not start listening") == 2);
+	rb::RemoveTree(fixture.runs);
+
+	// Without WebKitLegacy: every browser bench is a SKIP:no-cap:webkitlegacy row.
+	RunFixture bare(kit);
+	bare.context.facts.Add("desktop", "up");
+	bare.context.facts.Add("cap.webkitlegacy", "absent");
+	CHECK(bare.Run(Request({"browser"})) == rb::kExitOk);
+	rows = bare.Lines("results.jsonl");
+	CHECK(Count(rows, "SKIP:no-cap:webkitlegacy") == 2);
+	CHECK(RunJson(bare).find("\"browser\":{\"fingerprint\"") != std::string::npos);
+}
+
 }	// namespace
 
 
@@ -1430,6 +1594,7 @@ RunStage2Tests(const std::string& fixtures)
 	TestRunOverlay();
 	TestRunCampaign();
 	TestRunBootStamp();
+	TestRunBrowser(fixtures);
 #ifdef __HAIKU__
 	TestKernelManifestFile(fixtures);
 #endif

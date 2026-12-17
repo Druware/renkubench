@@ -46,6 +46,9 @@ struct Step {
 	int parallel = 1;			///< concurrent copies per rep (SPEC §5.4.4)
 	int64_t settleUs = 0;		///< settle steps only
 	std::string reason;			///< skip steps only, e.g. "kit:missing", "no-cap:desktop"
+	bool httpd = false;			///< start rb_httpd for each attempt (SPEC §5.4.6)
+	bool sampleMemory = false;	///< monitor samples the child's committed memory
+	std::vector<std::string> env;	///< "NAME=value" for this step's children only
 };
 
 /** @brief Inputs of plan building besides the manifests. */
